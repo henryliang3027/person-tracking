@@ -6,8 +6,13 @@ camera that has one, runs YOLO once on that batch, then hands each camera its ow
 
 from __future__ import annotations
 
+import os
 import time
+from dataclasses import replace
+from datetime import datetime, timedelta
+from fractions import Fraction
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import cv2
 
@@ -16,6 +21,10 @@ from .config import CameraConfig, PipelineConfig
 from .detector import PersonDetector
 from .gallery import make_galleries
 from .reid import ReIDExtractor
+from .track_update_contract import TickClock, parse_video_name
+from .types import FramePacket
+
+TICK_PERIOD = Fraction(1, 3)  # track-update batches every 1/3 s (5 frames at 15 fps), see track_update_contract.py
 
 IDLE_SLEEP_S = 0.002  # no camera has a new frame yet: wait this long before polling again
 
@@ -47,13 +56,67 @@ class PersonPipeline:
         self.detector = PersonDetector(cfg.detector)
         self.detector.warmup(batch=n)
         self.reid = ReIDExtractor(cfg.reid)
-        galleries = make_galleries(cfg.gallery, [c.name for c in cfg.cameras])
-        print(f"[pipeline] gallery mode: {cfg.gallery.mode}")
+        self.service = None
+        self.tz = ZoneInfo(cfg.record.timezone)
+        use_service = cfg.gallery.mode == "shared" and bool(cfg.gallery.service_url)
+        # With the service, each camera keeps its own gallery (person_id) and the service hands out the global IDs.
+        gal_cfg = replace(cfg.gallery, mode="per_camera") if use_service else cfg.gallery
+        galleries = make_galleries(gal_cfg, [c.name for c in cfg.cameras])
+        how = f" via service {cfg.gallery.service_url}" if use_service else " (in-process)" * (cfg.gallery.mode == "shared")
+        print(f"[pipeline] gallery mode: {cfg.gallery.mode}{how}")
         self.cameras = [
             CameraStream(cam, cfg, self.reid, _save_path(cfg.display.save_path, cam, n), gal)
             for cam, gal in zip(cfg.cameras, galleries)
         ]
+        self._camera_ids = {}  # CameraStream -> camera_id sent to the service
+        self._video_start = {}  # CameraStream -> local start time of a video file (frame time = start + k / fps)
+        self._clocks = {}  # CameraStream -> its own TickClock (all anchored at whole UTC seconds, so they agree)
+        if use_service:
+            self._setup_service()
         self._running = False
+
+    def _setup_service(self) -> None:
+        from .gallery_service import GalleryServiceClient
+
+        for cam in self.cameras:
+            cid = cam.cam.camera_id or cam.name
+            named = parse_video_name(cam.cam.url, self.tz) if os.path.isfile(cam.cam.url) else None
+            if named:
+                if named[0] != cid:
+                    print(f"[pipeline] {cam.name}: camera_id {named[0]} from the file name (config says {cid!r})")
+                cid = named[0]
+                self._video_start[cam] = named[1]
+            self._camera_ids[cam] = cid
+            self._clocks[cam] = TickClock(TICK_PERIOD)
+        ids = list(self._camera_ids.values())
+        if len(set(ids)) != len(ids):
+            raise ValueError(f"camera_ids must be unique for the gallery service, got {ids}")
+        self.service = GalleryServiceClient(self.cfg.gallery.service_url, ids, self.tz, TickClock(TICK_PERIOD),
+                                            reset=self.cfg.gallery.service_reset)
+        for cam in self.cameras:
+            cam.count_people = self.service.__len__
+
+    def _frame_time(self, cam: CameraStream, packet: FramePacket) -> datetime:
+        """Video file: start + frame index / fps (start from the file name, else from the first frame's wall clock).
+        Live stream: wall clock at decode."""
+        decoded = datetime.now(self.tz) - timedelta(seconds=time.monotonic() - packet.timestamp)
+        if cam.source is None or not os.path.isfile(cam.cam.url):
+            return decoded
+        if cam not in self._video_start:
+            self._video_start[cam] = decoded - timedelta(seconds=packet.frame_id / (cam.source.fps or 15.0))
+        return self._video_start[cam] + timedelta(seconds=packet.frame_id / (cam.source.fps or 15.0))
+
+    def _process(self, cam: CameraStream, packet: FramePacket, dets, detect_ms: float):
+        if self.service is None:
+            return cam.process(packet, dets, detect_ms)
+        cid = self._camera_ids[cam]
+        ts = self._frame_time(cam, packet)
+        n = self._clocks[cam].due(ts)
+        result = cam.process(packet, dets, detect_ms, tick=n is not None)  # tick frames: embed every clean track
+        if n is not None:
+            self.service.add(cid, n, result, ts)  # records carry the local person_id; sent in the background
+        result.person_ids = self.service.global_ids(cid, result)  # display / Cupola show the global IDs
+        return result
 
     def run(self) -> None:
         for cam in self.cameras:
@@ -74,7 +137,7 @@ class PersonPipeline:
                 detect_ms = (time.perf_counter() - t) * 1000  # one shared call for the whole batch
 
                 for (cam, packet), dets in zip(batch, dets_list):
-                    cam.output(cam.process(packet, dets, detect_ms))
+                    cam.output(self._process(cam, packet, dets, detect_ms))
 
                 if self.cfg.display.show and cv2.waitKey(1) & 0xFF == ord("q"):
                     break
@@ -84,8 +147,12 @@ class PersonPipeline:
                     for cam in self.cameras:
                         if (line := cam.stats_line()) is not None:
                             print(line)
+                    if self.service is not None:
+                        print(self.service.stats_line())
                     last_report = now
         finally:
+            if self.service is not None:
+                self.service.close()
             for cam in self.cameras:
                 cam.stop()
             if self.cfg.display.show:

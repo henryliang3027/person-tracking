@@ -54,6 +54,7 @@ class CameraStream:
         self.tracker = PersonTracker(cfg.tracker)
         self.gallery = gallery if gallery is not None else IdentityGallery(cfg.gallery)  # shared mode: a view
         self.visualizer = Visualizer(cfg.display.draw_detections, global_ids=cfg.gallery.mode == "shared")
+        self.count_people = lambda: len(self.gallery)  # status text; the gallery service swaps in its global count
         self.sinks: list[ResultSink] = []
         if cfg.cupola.enabled and cam.cupola_camera_url:
             self.sinks.append(CupolaEventSink(cfg.cupola, cam.cupola_camera_url, cam.name))
@@ -194,7 +195,7 @@ class CameraStream:
         if disp.show or self.save_path:
             status = (
                 f"{self.name}  frame {result.packet.frame_id}  {self.fps:.1f} fps  {latency_ms:.0f} ms  "
-                f"people {len(self.gallery)}"
+                f"people {self.count_people()}"
             )
             vis = self.visualizer.draw(result, status)
             if self.save_path:
@@ -213,7 +214,7 @@ class CameraStream:
         avg = " ".join(f"{k} {self._stats[k] / n:.1f}ms" for k in ("detect", "track", "reid", "gallery"))
         line = (
             f"[stats {self.name}] {self.fps:.1f} fps | {avg} | latency {self._stats['latency'] / n:.0f}ms | "
-            f"dropped {self._dropped} frames | people {len(self.gallery)}"
+            f"dropped {self._dropped} frames | people {self.count_people()}"
         )
         self._stats.clear()
         self._n_stats = self._dropped = 0

@@ -39,6 +39,7 @@ class DetectorConfig:
 
 @dataclass
 class TrackerConfig:
+    tracker_type: str = "tracktrack"  # tracktrack | bytetrack
     track_high_thresh: float = 0.4
     track_low_thresh: float = 0.1
     new_track_thresh: float = 0.5
@@ -69,6 +70,10 @@ class GalleryConfig:
     match_metric: str = "max"
     track_timeout_s: float = 5.0
     identity_ttl_s: float = 600.0
+    # shared mode: URL of a shared-gallery HTTP service (reid-heatmap `multi-cam serve`) that hands out the global
+    # IDs; empty = the in-process shared gallery (match_threshold / cross_camera_threshold)
+    service_url: str = ""
+    service_reset: bool = True  # POST /reset at start (track and person IDs restart at 1 with this program)
 
 
 @dataclass

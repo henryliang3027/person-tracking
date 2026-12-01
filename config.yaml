@@ -25,17 +25,18 @@ source:                    # decoding options shared by every camera
   gst_decode: rtph264depay ! h264parse ! avdec_h264
 
 detector:
-  weights: ../yolo26s.pt
+  weights: ../yolo26m.pt
   imgsz: 1920              # 3840x1920 panorama: people are small, 640 misses many of the
   conf: 0.55                # keep low-score boxes; TrackTrack uses them to keep tracks alive through occlusion
   device: 0                # GPU index, or cpu
   half: true               # FP16 inference on GPU
 
-tracker:                   # TrackTrack parameters (override ultralytics/cfg/trackers/tracktrack.yaml)
+tracker:                   # parameters override ultralytics/cfg/trackers/<tracker_type>.yaml
+  tracker_type: bytetrack   # bytetrack | tracktrack
   track_high_thresh: 0.4   # dets >= this are matched normally and may start new tracks
   track_low_thresh: 0.1    # dets between low and high only extend existing tracks
   new_track_thresh: 0.5    # min score to start a new track
-  match_thresh: 0.8        # max match cost; 0.8 survives the box-size jump when a partition hides the legs
+  match_thresh: 0.8        # max match cost (1 - IoU). bytetrack, 51_203_20261126_104149_104223: IDF1 0.909 at 0.8, 0.733 at 0.75 (seated people fragment)
   track_buffer: 30         # processed frames a lost track is kept
   gmc_method: none         # camera-motion compensation; fixed camera -> none saves several ms per 4K frame
 
@@ -61,6 +62,11 @@ gallery:
   match_metric: max               # max: best single embedding in the bank | mean: bank centroid
   track_timeout_s: 5.0            # forget a track -> person binding after the track is unseen this long
   identity_ttl_s: 600.0           # forget a person entirely after unseen this long
+  # shared mode only: global IDs from a shared-gallery HTTP service (reid-heatmap `multi-cam serve`, port 8765).
+  # Each camera then keeps its own gallery and every 1/3 s its tracks are sent to the service. Empty = the
+  # in-process shared gallery (match_threshold / cross_camera_threshold above). main.py --gallery-service overrides.
+  service_url: http://127.0.0.1:8765
+  service_reset: true             # POST /reset at start: track / person IDs restart at 1 with this program
 
 display:
   show: true

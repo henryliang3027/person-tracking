@@ -4,7 +4,9 @@
     python main.py --source ../videos/test1.mp4         # one camera, offline test on a file
     python main.py --source ../videos/a.mp4 ../videos/b.mp4   # two cameras (also accepts a.mp4,b.mp4)
     python main.py --no-show --save out.mp4             # headless, record out_cam1.mp4, out_cam2.mp4
-    python main.py --source a.mp4 b.mp4 --gallery shared   # one gallery for all cameras: same person, same ID
+    python main.py --source a.mp4 b.mp4 --gallery shared   # same person, same ID on every camera: global IDs from
+                                                           # the gallery service (gallery.service_url, port 8765)
+    python main.py --source a.mp4 b.mp4 --gallery shared --gallery-service none   # in-process shared gallery
 """
 
 from __future__ import annotations
@@ -31,6 +33,11 @@ def parse_args():
     p.add_argument("--no-show", action="store_true", help="do not open a window")
     p.add_argument("--save", help="record the annotated video to this path (one file per camera)")
     p.add_argument("--gallery", choices=["per_camera", "shared"], help="override gallery.mode")
+    p.add_argument(
+        "--gallery-service",
+        metavar="URL",
+        help="shared mode: shared-gallery service URL (overrides gallery.service_url); 'none' = in-process gallery",
+    )
     p.add_argument("--no-cupola", action="store_true", help="do not push boxes to Cupola")
     return p.parse_args()
 
@@ -56,6 +63,8 @@ def main():
         cfg.display.show = False
     if args.gallery:
         cfg.gallery.mode = args.gallery
+    if args.gallery_service is not None:
+        cfg.gallery.service_url = "" if args.gallery_service.lower() in ("", "none") else args.gallery_service
     if args.no_cupola:
         cfg.cupola.enabled = False
     if args.save:

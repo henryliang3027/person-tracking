@@ -1,6 +1,6 @@
 # 即時人員偵測、追蹤與 Re-ID Pipeline
 
-從 RTSP 串流讀取 3840×1920 全景畫面，依序做人員偵測（YOLO）、多目標追蹤（TrackTrack）、外觀特徵擷取（Re-ID），再由 Gallery 維護每個人的長期 ID。人被隔板擋住、走出畫面後再回來時，仍能拿回原本的 ID。
+從 RTSP 串流讀取 3840×1920 全景畫面，依序做人員偵測（YOLO）、多目標追蹤（ByteTrack 或 TrackTrack）、外觀特徵擷取（Re-ID），再由 Gallery 維護每個人的長期 ID。人被隔板擋住、走出畫面後再回來時，仍能拿回原本的 ID。
 
 可以同時處理多台攝影機（`config.yaml` 的 `cameras` 清單）。YOLO 和 Re-ID 模型只載入一份，所有攝影機共用；追蹤器和 Gallery 則每台攝影機各一份，所以 person ID 是**各攝影機分開編號**的（同一個人在 cam1 是 ID 2，在 cam2 可能是 ID 5）。
 
@@ -38,11 +38,11 @@ cam2 RTSP ──▶ FrameSource（背景執行緒，只留最新一張）──�
 
 ### 2. 偵測：`PersonDetector`
 
-Ultralytics YOLO（預設 `yolo26s.pt`），只保留 COCO `person` 類別。全景畫面中的人很小，所以用 `imgsz: 1920`。`conf: 0.1` 刻意保留低分框，交給追蹤器在人被部分遮擋時延續軌跡。
+Ultralytics YOLO（預設 `yolo26m.pt`），只保留 COCO `person` 類別。全景畫面中的人很小，所以用 `imgsz: 1920`。`conf: 0.1` 刻意保留低分框，交給追蹤器在人被部分遮擋時延續軌跡。
 
 ### 3. 追蹤：`PersonTracker`
 
-直接呼叫 Ultralytics 內建的 `TRACKTRACK` 類別（CVPR 2025），不使用 `model.track()`。輸入偵測框和畫面，輸出每個框的短期 track ID（`-1` 表示尚未追蹤）。
+直接呼叫 Ultralytics 內建的追蹤器類別，不使用 `model.track()`。用 `config.yaml` 的 `tracker.tracker_type` 選：`bytetrack`（預設，`BYTETracker`）或 `tracktrack`（`TRACKTRACK`，CVPR 2025）。兩者共用 `tracker:` 底下的參數，沒寫到的參數用 Ultralytics `cfg/trackers/<tracker_type>.yaml` 的預設值。輸入偵測框和畫面，輸出每個框的短期 track ID（`-1` 表示尚未追蹤）。
 
 `match_thresh: 0.8`（預設值 0.7）：人走到隔板後時，偵測框會在一兩幀內從全身變成上半身，預設門檻會把它當成新的人。
 
@@ -79,7 +79,7 @@ integrate/
     ├── types.py             # 模組之間傳遞的資料：FramePacket、Detections、FrameResult
     ├── capture.py           # 串流讀取：FrameSource 介面 + OpenCV / GStreamer 實作 + factory
     ├── detector.py          # 人員偵測模組
-    ├── tracker.py           # 追蹤模組（TrackTrack）
+    ├── tracker.py           # 追蹤模組（ByteTrack / TrackTrack）
     ├── reid.py              # Re-ID 模組（ONNX Runtime）
     ├── gallery.py           # Gallery 模組（長期身分）
     ├── camera.py            # CameraStream：一台攝影機自己的狀態（來源、追蹤器、Gallery、輸出、統計）
@@ -114,7 +114,7 @@ pvenv/bin/python -m pip install ultralytics onnxruntime python-socketio requests
 
 | 檔案 | 預設位置 |
 |---|---|
-| YOLO | `../yolo26s.pt`（專案根目錄） |
+| YOLO | `../yolo26m.pt`（專案根目錄） |
 | Re-ID | `../../py/MediaMTX/resnet50_market1501_aicity156.onnx` |
 
 `config.yaml` 裡的相對路徑都以 `config.yaml` 所在的資料夾為基準。
@@ -180,7 +180,39 @@ cd /home/ubuntu/Documents/Github/ultralytics_yolo_test/integrate
     --no-cupola --gallery shared
 ```
 
-- shared 模式的跨攝影機門檻 0.80，是在這兩支 49 秒影片上調出來的。用 0.65 時，兩台各有一位坐著的不同人被合成同一個 ID；0.80 時只留下真正同一人的那組。換場景或影片更長時要再確認。
+##### shared 模式串接同事的 gallery 服務（reid-heatmap）
+
+`gallery.service_url` 有值時（`config.yaml` 預設 `http://127.0.0.1:8765`），`--gallery shared` 的全域 ID 改由
+同事的服務（`~/Documents/Github/ext/reid-heatmap`，`multi-cam serve`）決定，不再用上表的程式內比對：
+
+- 每台仍有自己的 gallery（person ID 照 per_camera 方式編號）。每 1/3 秒（tick），每台把所有 track 打包成一個 batch，
+  由背景執行緒 `POST /track_updates`。每筆 record 帶 `track_id` 和 `person_id`（還沒有 person ID 的 track 不帶
+  `person_id`，因為服務不收 null）。主迴圈不等服務回應。
+- 畫面和 Cupola 顯示服務回傳的 `global_person_id`（`G001`…）。track 收到第一次回應前，會先顯示成未辨識。
+  服務合併或拆分 ID 後，下一個 tick 畫面就跟著更新。
+- 影片檔的時間從檔名算：`51_203_YYYYMMDD_HHMMSS_...` 的開始時間加上 frame / fps，`camera_id` 也取自檔名。
+  即時串流的時間則是解碼當下的牆鐘（Asia/Taipei）。
+- 啟動時會送 `POST /reset`，因為 track ID 和 person ID 每次啟動都從 1 開始。不想 reset 就設 `service_reset: false`。
+- 統計行的 `people` 是服務給出的全域 ID 數。另外每隔一段時間會印一行 `[gallery-service] sent … failed … merges …`。
+
+```bash
+# 1. 啟動同事的服務（Docker，port 8765）
+cd ~/Documents/Github/ext/reid-heatmap && docker compose up -d service && curl 127.0.0.1:8765/health
+
+# 2. 跑 pipeline
+cd ~/Documents/Github/ultralytics_yolo_test/integrate
+../pvenv/bin/python main.py --source <51_203 影片> <51_205 影片> --no-cupola --gallery shared
+
+# 改連別的位址 / 改回程式內的 shared gallery
+../pvenv/bin/python main.py ... --gallery shared --gallery-service http://127.0.0.1:8766
+../pvenv/bin/python main.py ... --gallery shared --gallery-service none
+```
+
+連不到服務時，程式在啟動階段就會停下並提示。如果是執行途中服務掛掉，pipeline 會繼續跑，
+只是全域 ID 不再更新（統計行的 `failed` 會增加）。
+注意：我自己的 `../shared_gallery/service.py` 只收帶 `person_id` 的 record，不收 `track_id`，不能當作這裡的服務。
+
+- （程式內 shared gallery）跨攝影機門檻 0.80，是在這兩支 49 秒影片上調出來的。用 0.65 時，兩台各有一位坐著的不同人被合成同一個 ID；0.80 時只留下真正同一人的那組。換場景或影片更長時要再確認。
 - `record.py` 不管設定都固定用 separated gallery，因為它輸出的 track update 帶的是每台各自的 person ID，跨攝影機比對由 shared gallery 服務負責。
 
 不開視窗、把結果錄成影片：
