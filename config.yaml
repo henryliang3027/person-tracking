@@ -6,15 +6,15 @@
 # order and runs only as many cameras as sources given.
 cameras:
   - name: cam1
-    url: rtsp://192.168.51.135:8554/fa57a71f-d37d-4fbd-a268-6a04e9ff852d   # RTSP URL, or a local video file
+    url: rtmp://192.168.51.135:1935/rtmp_203   # RTSP/RTMP URL, or a local video file
     # The Cupola viewer shows an event only when this equals one of the camera's `uri`, `relayUri` or `path` fields.
     # Here it is `path` = the MediaMTX stream name (last part of url); the full relay URL does not match.
     # Leave empty to skip the Cupola push for this camera.
-    cupola_camera_url: fa57a71f-d37d-4fbd-a268-6a04e9ff852d
+    cupola_camera_url: rtmp_203
     camera_id: "51_203"                                  # id in track updates (record.py)
   - name: cam2
-    url: rtsp://192.168.51.135:8554/76bb2c48-21cb-429a-999e-5afa2e4d9672
-    cupola_camera_url: 76bb2c48-21cb-429a-999e-5afa2e4d9672
+    url: rtmp://192.168.51.135:1935/rtmp_205
+    cupola_camera_url: rtmp_205
     camera_id: "51_205"
 
 source:                    # decoding options shared by every camera
