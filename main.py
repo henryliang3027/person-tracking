@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import os
 import signal
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -39,6 +40,18 @@ def parse_args():
         help="shared mode: shared-gallery service URL (overrides gallery.service_url); 'none' = in-process gallery",
     )
     p.add_argument("--no-cupola", action="store_true", help="do not push boxes to Cupola")
+    p.add_argument(
+        "--layout",
+        choices=["cameras", "portrait", "landscape"],
+        help="override display.layout: cameras = one window per camera; portrait (1200x1920, Genio 720 panel) / "
+        "landscape (1920x1080) = both cameras in one window (+ the shared gallery panel with --gallery shared)",
+    )
+    p.add_argument(
+        "--box-type",
+        choices=["combined", "separated"],
+        help="override display.box_type (portrait / landscape layout): combined = one box per track colored by ID; "
+        "separated = red track box + ID, green detection box + confidence",
+    )
     return p.parse_args()
 
 
@@ -61,12 +74,21 @@ def main():
         cfg.source.backend = args.backend
     if args.no_show:
         cfg.display.show = False
+    if cfg.display.show and sys.platform.startswith("linux") and not (
+        os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+    ):
+        print("[main] no DISPLAY / WAYLAND_DISPLAY (e.g. over ssh): running without a window")
+        cfg.display.show = False
     if args.gallery:
         cfg.gallery.mode = args.gallery
     if args.gallery_service is not None:
         cfg.gallery.service_url = "" if args.gallery_service.lower() in ("", "none") else args.gallery_service
     if args.no_cupola:
         cfg.cupola.enabled = False
+    if args.layout:
+        cfg.display.layout = args.layout
+    if args.box_type:
+        cfg.display.box_type = args.box_type
     if args.save:
         cfg.display.save_path = os.path.abspath(args.save)
 

@@ -14,6 +14,8 @@ class FramePacket:
     image: np.ndarray  # BGR, HxWx3
     frame_id: int  # running count of frames decoded by the source (gaps = frames dropped to stay real-time)
     timestamp: float  # time.monotonic() when the frame was decoded
+    detections: Detections | None = None  # set by sources that detect in their own graph (source.backend nnstreamer)
+    detect_ms: float = 0.0  # time those detections took after the frame was decoded
 
 
 @dataclass

@@ -19,6 +19,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections import deque
 from datetime import datetime, tzinfo
 
 from .track_update_contract import iso_time
@@ -30,7 +31,8 @@ MAX_QUEUE = 300  # batches waiting for the service (~100 s of ticks); the oldest
 
 
 class GalleryServiceClient:
-    def __init__(self, url: str, cameras: list[str], tz: tzinfo, clock, reset: bool = True, timeout_s: float = 10.0):
+    def __init__(self, url: str, cameras: list[str], tz: tzinfo, clock, reset: bool = True, timeout_s: float = 10.0,
+                 ui: bool = False):
         self.url = url.rstrip("/")
         self.cameras = list(cameras)
         self.tz = tz
@@ -46,6 +48,13 @@ class GalleryServiceClient:
         self.sent = self.failed = self.dropped = self.merges = 0
         self.last_ms = 0.0
         self._last_error = ""
+        # gallery UI (--layout): after every batch keep its new / merge events and GET /mapping, like simulate.py
+        self.ui = ui
+        self.mapping: list[dict] = []
+        self.stats: dict = {}
+        self.events: deque = deque(maxlen=7)  # (text, color), latest first
+        self.last_tick: str | None = None
+        self.last_records = 0
 
         try:
             health = self._call("/health")
@@ -139,6 +148,39 @@ class GalleryServiceClient:
                     tid = a.get("track_id")
                     if tid is not None and a.get("global_person_id") is not None:
                         self._gid[(a["camera_id"], int(tid))] = int(a["global_person_id"])
+            if self.ui:
+                self._update_ui(batch, res)
+
+    def _update_ui(self, batch: dict, res: dict) -> None:
+        from .gallery_ui import gcolor, hms, unit_label
+
+        tick = hms(batch["tick_ts"], self.tz)
+        events = []
+        for a in res.get("assignments", []):
+            if a.get("status") == "new":
+                g = a["global_person_id"]
+                events.append((f"{tick}  {a['camera_id']} {unit_label(a)} -> G{g:03d}  new (provisional)", gcolor(g)))
+        for mg in res.get("merges") or []:
+            how = "cross-camera merge" if mg["cross_camera"] else "same-camera merge"
+            events.append((f"{tick}  G{mg['from']:03d} -> G{mg['into']:03d}  {how} (score {mg['similarity']:.2f})",
+                           (120, 255, 120)))
+        try:
+            m = self._call("/mapping")
+        except Exception as e:
+            self._last_error = f"/mapping: {e}"
+            m = None
+        with self._lock:
+            self.events.extendleft(events)
+            self.last_tick, self.last_records = batch["tick_ts"], len(batch["records"])
+            if m is not None:
+                self.mapping, self.stats = m.get("mapping", []), m.get("stats", {})
+
+    def ui_state(self) -> dict:
+        """Snapshot for gallery_ui.render (main thread)."""
+        with self._lock:
+            return {"mapping": list(self.mapping), "stats": dict(self.stats), "events": list(self.events),
+                    "gid": dict(self._gid), "tick": self.last_tick, "records": self.last_records,
+                    "sent": self.sent, "post_ms": self.last_ms}
 
     def _call(self, path: str, body: bytes | None = None) -> dict:
         req = urllib.request.Request(self.url + path, data=body, method="POST" if body is not None else "GET",

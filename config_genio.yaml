@@ -1,0 +1,92 @@
+# MediaTek Genio 720 EVK (Yocto, aarch64, no torch / ultralytics) configuration.
+# deploy_genio.sh copies this file to the board as config.yaml, so `python3 main.py --source a.mp4 b.mp4 ...` there
+# uses it. Built like /py/MediaMTX/yolov8s_reidnet_neuron_rtsp_client_webcam.py: per camera one GStreamer /
+# NNStreamer graph decodes and runs YOLOv8s (.dla) on the NPU (person_pipeline/genio.py); tracking (NumPy ByteTrack),
+# Re-ID (onnxruntime NeuronExecutionProvider) and the gallery are the same Python code as on the GPU machine.
+# Relative paths are resolved against the folder that contains this file.
+
+cameras:
+  - name: cam1
+    url: rtsp://192.168.51.135:8554/rtmp_203
+    cupola_camera_url: rtmp_203
+    camera_id: "51_203"
+  - name: cam2
+    url: rtsp://192.168.51.135:8554/rtmp_205
+    cupola_camera_url: rtmp_205
+    camera_id: "51_205"
+
+source:
+  backend: nnstreamer      # GStreamer decode + YOLO .dla on the NPU in the same graph (genio.py)
+  transport: tcp
+  reconnect_delay_s: 2.0
+  gst_decode: rtph264depay ! h264parse ! avdec_h264   # rtsp:// only; files go through decodebin (MPEG-4 -> avdec_mpeg4)
+  # Working resolution right after decoding. Converting 3840x1920 frames costs more CPU than decoding them
+  # (avdec_mpeg4: ~190 fps decode, ~50 fps with 4K BGR conversion), so frames are halved. Re-ID crops and the
+  # pixel thresholds below are in this size.
+  gst_size: [1920, 960]
+  gst_convert_threads: 4
+
+detector:
+  weights: /py/NNstreamer/yolov8s_1920_960_fp32.dla   # raw-head YOLOv8s (plain resize, no letterbox)
+  imgsz: [1920, 960]   # [w, h] the .dla was compiled for; 640 for /py/NNstreamer/yolov8s_fp32.dla
+  conf: 0.55
+  iou: 0.7
+
+tracker:
+  tracker_type: bytetrack  # only bytetrack without ultralytics (person_pipeline/bytetrack_np.py)
+  track_high_thresh: 0.4
+  track_low_thresh: 0.1
+  new_track_thresh: 0.5
+  match_thresh: 0.8
+  track_buffer: 30
+  gmc_method: none
+
+reid:
+  model: /py/MediaMTX/resnet50_market1501_aicity156.onnx
+  providers:               # same Neuron flags as the board's sample; ~7 ms per crop on the APU vs ~185 ms on CPU
+    - NeuronExecutionProvider:
+        NEURON_FLAG_USE_FP16: "1"
+        NEURON_FLAG_MIN_GROUP_SIZE: "0"
+        NEURON_FLAG_OPTIMIZATION_STRING: "--opt=3 --num-mdla=1 --reshape-to-4d"
+    - CPUExecutionProvider
+  input_size: [128, 256]
+  mean: [0.485, 0.456, 0.406]
+  std: [0.226, 0.226, 0.226]
+  min_box_height: 24       # px at gst_size (48 at full 3840x1920)
+  min_conf: 0.5
+  max_overlap_iou: 0.3
+  update_interval: 5
+
+gallery:
+  mode: per_camera
+  max_embeddings_per_person: 20
+  match_threshold: 0.65
+  cross_camera_threshold: 0.80
+  match_metric: max
+  track_timeout_s: 5.0
+  identity_ttl_s: 600.0
+  service_url: http://192.168.51.135:8765   # shared mode only (--gallery shared)
+  service_reset: true
+
+display:
+  show: true               # turned off automatically without DISPLAY / WAYLAND_DISPLAY (ssh)
+  window_size: [1440, 720]
+  draw_detections: true
+  save_path: ""
+  # portrait: camera 51_203 and camera 51_205 stacked in one full-screen window for the 1200x1920 DSI panel
+  # (person_pipeline/gallery_ui.py, same UI as simulate.py); with --gallery shared the shared gallery panel follows
+  # below them, per_camera shows only the cameras.
+  layout: portrait
+
+cupola:
+  enabled: true
+  server: http://192.168.51.135:3000/
+  resolution: auto
+  send_interval_s: 0.067
+  box_ttl_ms: 1000
+
+record:
+  timezone: Asia/Taipei
+
+logging:
+  stats_interval_s: 5.0

@@ -180,9 +180,23 @@ cd /home/ubuntu/Documents/Github/ultralytics_yolo_test/integrate
     --no-cupola --gallery shared
 ```
 
+兩台攝影機時，兩種模式都用和 `../shared_gallery/simulate.sh` 一樣的版面（`config.yaml` 的 `display.layout: landscape`，
+1920x1080）：左邊 camera 51_203 在上、51_205 在下。人物框**上方是 ID、下方是 YOLO confidence**：
+
+- `--gallery per_camera`：ID 是每台自己的 person_id（tracker + 本專案 Re-ID gallery 給的，標 `ID n`，還沒認出時 `T<track> ?`）；
+  只顯示兩台畫面（視窗 960x1080），不顯示 global_id 對照表和 assignment log。
+- `--gallery shared`（有 gallery 服務）：ID 是 global_id（`G001`…，還沒拿到時 `?`）；右邊再加上 global_id 對照表和
+  assignment log。
+
+框的畫法看 `display.box_type`（或 `--box-type`）：`combined`（預設）是每個 track 一個框、顏色跟著 ID，上 ID 下 conf；
+`separated` 是 track 框統一紅色（ID 標籤紅底白字、在上方），YOLO detection 框統一綠色（confidence 標籤綠底、在下方），
+沒被 track 到的 detection 也會畫綠框。
+
+`--layout cameras` 回到舊的一台一個視窗；`--save <資料夾>` 存成 `per_camera_gallery.mp4` / `shared_gallery.mp4`。
+
 ##### shared 模式串接同事的 gallery 服務（reid-heatmap）
 
-`gallery.service_url` 有值時（`config.yaml` 預設 `http://127.0.0.1:8765`），`--gallery shared` 的全域 ID 改由
+`gallery.service_url` 有值時（`config.yaml` 預設 `http://192.168.51.135:8765`，本機和 Genio 板子連同一個服務），`--gallery shared` 的全域 ID 改由
 同事的服務（`~/Documents/Github/ext/reid-heatmap`，`multi-cam serve`）決定，不再用上表的程式內比對：
 
 - 每台仍有自己的 gallery（person ID 照 per_camera 方式編號）。每 1/3 秒（tick），每台把所有 track 打包成一個 batch，

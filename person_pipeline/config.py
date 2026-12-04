@@ -6,7 +6,16 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from ultralytics.utils import YAML  # bundled YAML loader, avoids an extra PyYAML dependency
+try:
+    from ultralytics.utils import YAML  # bundled YAML loader, avoids an extra PyYAML dependency
+except ImportError:  # edge board without torch / ultralytics: plain PyYAML
+    import yaml as _yaml
+
+    class YAML:
+        @staticmethod
+        def load(path):
+            with open(path, encoding="utf-8") as f:
+                return _yaml.safe_load(f)
 
 
 @dataclass
@@ -26,13 +35,16 @@ class SourceConfig:
     transport: str = "tcp"
     reconnect_delay_s: float = 2.0
     gst_decode: str = "rtph264depay ! h264parse ! avdec_h264"
+    gst_size: list = field(default_factory=list)  # [w, h]: scale right after decoding; empty = native size
+    gst_convert_threads: int = 1  # videoconvert n-threads (BGR conversion of large frames is CPU heavy)
 
 
 @dataclass
 class DetectorConfig:
     weights: str = "yolo26s.pt"
-    imgsz: int = 1920
+    imgsz: int | list = 1920  # nnstreamer: the .dla input, int (square) or [w, h]
     conf: float = 0.1
+    iou: float = 0.7  # NMS IoU; used by the .dla decode (source.backend nnstreamer), Ultralytics uses its own 0.7
     device: Any = 0
     half: bool = True
 
@@ -82,6 +94,13 @@ class DisplayConfig:
     window_size: list = field(default_factory=lambda: [1440, 720])
     draw_detections: bool = True
     save_path: str | None = None
+    # cameras: one window per camera | portrait (1200x1920) / landscape (1920x1080): both cameras in one window, as
+    # shared_gallery/simulate.py draws it, plus the shared gallery's table + assignments with --gallery shared and
+    # gallery.service_url (two cameras)
+    layout: str = "cameras"
+    # portrait / landscape layout: combined = one box per track in its ID's color (ID above, YOLO confidence below) |
+    # separated = red track box + red ID tag, green YOLO detection box + green confidence tag
+    box_type: str = "combined"
 
 
 @dataclass

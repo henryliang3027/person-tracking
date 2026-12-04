@@ -65,7 +65,7 @@ gallery:
   # shared mode only: global IDs from a shared-gallery HTTP service (reid-heatmap `multi-cam serve`, port 8765).
   # Each camera then keeps its own gallery and every 1/3 s its tracks are sent to the service. Empty = the
   # in-process shared gallery (match_threshold / cross_camera_threshold above). main.py --gallery-service overrides.
-  service_url: http://127.0.0.1:8765
+  service_url: http://192.168.51.135:8765
   service_reset: true             # POST /reset at start: track / person IDs restart at 1 with this program
 
 display:
@@ -73,6 +73,14 @@ display:
   window_size: [1440, 720]
   draw_detections: true    # thin green box + confidence for every YOLO detection
   save_path: ../results/videos   # save annotated frames to this folder; empty = don't save
+  # landscape (1920x1080): camera 51_203 above 51_205 in one window, laid out as shared_gallery/simulate.sh; with
+  # --gallery shared the shared gallery's global_id table + assignment log sit on the right, per_camera shows only the
+  # cameras. Box: ID above (shared G<global_id>, per_camera ID <person_id>), YOLO confidence below.
+  # portrait = 1200x1920 | cameras = the old one window per camera
+  layout: landscape
+  # combined: one box per track in its ID's color, ID above, YOLO confidence below
+  # separated: track box red with a red ID tag above, YOLO detection box green with a green confidence tag below
+  box_type: combined
 cupola:                    # push identified people to Cupola360 as EVENT API v1.2 ROIs (target view: cameras[].cupola_camera_url)
   enabled: true
   server: http://192.168.51.135:3000/

@@ -10,10 +10,17 @@ from dataclasses import asdict
 from types import SimpleNamespace
 
 import numpy as np
-from ultralytics.trackers.byte_tracker import BYTETracker
-from ultralytics.trackers.track_tracker import TRACKTRACK
-from ultralytics.utils import YAML
-from ultralytics.utils.checks import check_yaml
+
+try:
+    from ultralytics.trackers.byte_tracker import BYTETracker
+    from ultralytics.trackers.track_tracker import TRACKTRACK
+    from ultralytics.utils import YAML
+    from ultralytics.utils.checks import check_yaml
+except ImportError:  # MediaTek Genio board: no torch / ultralytics -> NumPy ByteTrack port
+    from .bytetrack_np import BYTETracker
+
+    TRACKTRACK = None
+    BYTETRACK_DEFAULTS = {"fuse_score": True}  # ultralytics/cfg/trackers/bytetrack.yaml knobs not in our config
 
 from .config import TrackerConfig
 from .types import Detections
@@ -27,7 +34,12 @@ class PersonTracker:
         kind = kind or cfg.tracker_type
         if kind not in ("tracktrack", "bytetrack"):
             raise ValueError(f"unknown tracker: {kind}")
-        args = YAML.load(check_yaml(f"{kind}.yaml"))  # library defaults for every knob not in our config
+        if TRACKTRACK is None:
+            if kind != "bytetrack":
+                raise ValueError(f"tracker {kind!r} needs ultralytics; without it only bytetrack is available")
+            args = dict(BYTETRACK_DEFAULTS)
+        else:
+            args = YAML.load(check_yaml(f"{kind}.yaml"))  # library defaults for every knob not in our config
         args.update(asdict(cfg))
         args["tracker_type"] = kind
         self._tracker = (TRACKTRACK if kind == "tracktrack" else BYTETracker)(SimpleNamespace(**args))

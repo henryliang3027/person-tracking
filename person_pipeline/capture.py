@@ -130,17 +130,52 @@ class OpenCVSource(FrameSource):
                 time.sleep(self.cfg.reconnect_delay_s)
 
 
-class GStreamerSource(FrameSource):
-    """GStreamer through PyGObject: rtspsrc latency=0 + appsink drop=true max-buffers=1.
+_GST_LOCK = threading.Lock()  # Gst.init / parse_launch from several camera threads at once races on the plugin
+                              # registry ("no element decodebin" for one camera); build pipelines one at a time
 
-    Requires PyGObject in this Python environment and the decoder plugins named in `gst_decode` (see README).
+
+def gst_parse_launch(description: str):
+    import gi
+
+    gi.require_version("Gst", "1.0")
+    from gi.repository import Gst
+
+    with _GST_LOCK:
+        Gst.init(None)
+        return Gst.parse_launch(description)
+
+
+class GStreamerSource(FrameSource):
+    """GStreamer through PyGObject, ending in appsink drop=true max-buffers=1.
+
+    - rtsp:// URL: rtspsrc latency=0 ! `gst_decode` (decoder plugins named in config, see README).
+    - Local video file: filesrc ! decodebin (any codec, e.g. MPEG-4 Part 2 -> avdec_mpeg4), played at its own fps
+      (appsink sync=true) so offline tests behave like a live stream; end of file finishes the source.
+    - Other URL (rtmp://, http://, ...): uridecodebin.
+    `gst_size: [w, h]` scales right after decoding, before the BGR conversion: on the MediaTek Genio board,
+    converting 3840x1920 to BGR costs far more than decoding, so a working resolution keeps two cameras real-time.
     """
 
+    def _decode_str(self) -> str:
+        """Source and decoder, scaled to gst_size; ends in raw video of any format."""
+        url = self.cfg.url
+        if os.path.isfile(url):
+            src = f'filesrc location="{url}" ! decodebin'
+        elif url.startswith("rtsp://"):
+            src = (
+                f"rtspsrc location={url} latency=0 protocols={self.cfg.transport} drop-on-latency=true ! "
+                f"{self.cfg.gst_decode}"
+            )
+        else:
+            src = f"uridecodebin uri={url}"
+        size = self.cfg.gst_size
+        return f"{src} ! videoscale ! video/x-raw,width={size[0]},height={size[1]}" if size else src
+
     def _pipeline_str(self) -> str:
+        sync = "true" if os.path.isfile(self.cfg.url) else "false"
         return (
-            f"rtspsrc location={self.cfg.url} latency=0 protocols={self.cfg.transport} drop-on-latency=true ! "
-            f"{self.cfg.gst_decode} ! videoconvert ! video/x-raw,format=BGR ! "
-            "appsink name=sink emit-signals=false sync=false max-buffers=1 drop=true"
+            f"{self._decode_str()} ! videoconvert n-threads={self.cfg.gst_convert_threads} ! "
+            f"video/x-raw,format=BGR ! appsink name=sink emit-signals=false sync={sync} max-buffers=1 drop=true"
         )
 
     def _run(self) -> None:
@@ -150,19 +185,26 @@ class GStreamerSource(FrameSource):
         gi.require_version("Gst", "1.0")
         from gi.repository import Gst
 
-        Gst.init(None)
+        is_file = os.path.isfile(self.cfg.url)
         while self._running:
-            pipeline = Gst.parse_launch(self._pipeline_str())
+            try:
+                pipeline = gst_parse_launch(self._pipeline_str())
+            except Exception as e:  # missing plugin / bad pipeline: retrying would fail the same way
+                print(f"[capture] cannot build gstreamer pipeline for {self.cfg.url}: {e}")
+                self._finish()
+                return
             sink = pipeline.get_by_name("sink")
             pipeline.set_state(Gst.State.PLAYING)
             bus = pipeline.get_bus()
             print(f"[capture] gstreamer pipeline: {self._pipeline_str()}")
+            eos = False
             while self._running:
                 msg = bus.pop_filtered(Gst.MessageType.ERROR | Gst.MessageType.EOS)
                 if msg is not None:
                     if msg.type == Gst.MessageType.ERROR:
                         err, dbg = msg.parse_error()
                         print(f"[capture] gstreamer error: {err} ({dbg})")
+                    eos = msg.type == Gst.MessageType.EOS
                     break
                 sample = sink.emit("try-pull-sample", 500 * Gst.MSECOND)
                 if sample is None:
@@ -170,6 +212,9 @@ class GStreamerSource(FrameSource):
                 buf = sample.get_buffer()
                 s = sample.get_caps().get_structure(0)
                 w, h = s.get_value("width"), s.get_value("height")
+                if not self.fps:
+                    ok_fr, num, den = s.get_fraction("framerate")
+                    self.fps = num / den if ok_fr and den else 0.0
                 ok, info = buf.map(Gst.MapFlags.READ)
                 if not ok:
                     continue
@@ -180,6 +225,10 @@ class GStreamerSource(FrameSource):
                 finally:
                     buf.unmap(info)
             pipeline.set_state(Gst.State.NULL)
+            if is_file and (eos or not self._running):
+                print("[capture] end of file")
+                self._finish()
+                return
             if self._running:
                 print(f"[capture] stream lost, reconnecting in {self.cfg.reconnect_delay_s}s")
                 time.sleep(self.cfg.reconnect_delay_s)
@@ -188,9 +237,16 @@ class GStreamerSource(FrameSource):
 _BACKENDS = {"opencv": OpenCVSource, "gstreamer": GStreamerSource}
 
 
-def create_frame_source(cfg: SourceConfig) -> FrameSource:
-    """Factory: pick the backend named in config."""
+def create_frame_source(cfg: SourceConfig, detector_cfg=None) -> FrameSource:
+    """Factory: pick the backend named in config. `nnstreamer` (MediaTek Genio) also runs YOLO inside the
+    GStreamer graph, so it needs the detector config and its packets carry the detections."""
+    if cfg.backend == "nnstreamer":
+        from .genio import NnstreamerSource
+
+        return NnstreamerSource(cfg, detector_cfg)
     try:
         return _BACKENDS[cfg.backend](cfg)
     except KeyError:
-        raise ValueError(f"unknown source.backend {cfg.backend!r}, choose from {list(_BACKENDS)}") from None
+        raise ValueError(
+            f"unknown source.backend {cfg.backend!r}, choose from {list(_BACKENDS) + ['nnstreamer']}"
+        ) from None

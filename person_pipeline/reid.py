@@ -17,7 +17,8 @@ class ReIDExtractor:
     def __init__(self, cfg: ReIDConfig):
         self.cfg = cfg
         available = ort.get_available_providers()
-        providers = [p for p in cfg.providers if p in available] or ["CPUExecutionProvider"]
+        # entries are "Name" or {"Name": {option: value}} (e.g. NeuronExecutionProvider flags, see config_genio.yaml)
+        providers = [_provider(p) for p in cfg.providers if _provider_name(p) in available] or ["CPUExecutionProvider"]
         self.session = ort.InferenceSession(cfg.model, providers=providers)
         inp = self.session.get_inputs()[0]
         self.input_name = inp.name
@@ -50,3 +51,15 @@ class ReIDExtractor:
             feats = np.concatenate([self.session.run(None, {self.input_name: x[None]})[0] for x in batch])
         feats = feats.reshape(len(boxes), -1).astype(np.float32)
         return feats / (np.linalg.norm(feats, axis=1, keepdims=True) + 1e-9)
+
+
+def _provider_name(p) -> str:
+    return p if isinstance(p, str) else next(iter(p))
+
+
+def _provider(p):
+    """'Name' or {'Name': {option: value}} (config.yaml) -> what onnxruntime takes."""
+    if isinstance(p, str):
+        return p
+    name, opts = next(iter(p.items()))
+    return (name, {k: str(v) for k, v in (opts or {}).items()})
