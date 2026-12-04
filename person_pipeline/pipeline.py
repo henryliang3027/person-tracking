@@ -96,12 +96,14 @@ class PersonPipeline:
             for cam, gal in zip(cfg.cameras, galleries)
         ]
         # gallery layout: drawn on its own thread (render ~20 ms on the Genio CPU) from the newest result per camera
-        self._latest = {}  # CameraStream -> (image, FrameResult, frame time)
+        self._latest = {}  # CameraStream -> (image, FrameResult, frame time, frame number)
         self._ui_cond = threading.Condition()
         self._ui_seq = 0  # bumped on every new result
         self._ui_thread: threading.Thread | None = None
         self._ui_writer: VideoRecorder | None = None
         self._panel_cache: dict = {}
+        self._ui_draws = 0  # frames drawn by the UI thread (UI fps in the stats line)
+        self._ui_draw_s = 0.0  # time spent drawing them
         self._camera_ids = {}  # CameraStream -> camera_id (sent to the service, shown over the camera in the UI)
         self._video_start = {}  # CameraStream -> local start time of a video file (frame time = start + k / fps)
         self._clocks = {}  # CameraStream -> its own TickClock (all anchored at whole UTC seconds, so they agree)
@@ -136,14 +138,17 @@ class PersonPipeline:
             cam.count_people = self.service.__len__
 
     def _frame_time(self, cam: CameraStream, packet: FramePacket) -> datetime:
+        return self._time_at(cam, packet.frame_id, packet.timestamp)
+
+    def _time_at(self, cam: CameraStream, frame_id: int, decoded_at: float) -> datetime:
         """Video file: start + frame index / fps (start from the file name, else from the first frame's wall clock).
-        Live stream: wall clock at decode."""
-        decoded = datetime.now(self.tz) - timedelta(seconds=time.monotonic() - packet.timestamp)
+        Live stream: wall clock at decode (decoded_at: time.monotonic())."""
+        decoded = datetime.now(self.tz) - timedelta(seconds=time.monotonic() - decoded_at)
         if cam.source is None or not os.path.isfile(cam.cam.url):
             return decoded
         if cam not in self._video_start:
-            self._video_start[cam] = decoded - timedelta(seconds=packet.frame_id / (cam.source.fps or 15.0))
-        return self._video_start[cam] + timedelta(seconds=packet.frame_id / (cam.source.fps or 15.0))
+            self._video_start[cam] = decoded - timedelta(seconds=frame_id / (cam.source.fps or 15.0))
+        return self._video_start[cam] + timedelta(seconds=frame_id / (cam.source.fps or 15.0))
 
     def _process(self, cam: CameraStream, packet: FramePacket, dets, detect_ms: float):
         if self.service is None:
@@ -159,7 +164,7 @@ class PersonPipeline:
             result.person_ids = self.service.global_ids(cid, result)  # display / Cupola show the global IDs
         if self.layout is not None:
             with self._ui_cond:
-                self._latest[cam] = (packet.image, result, ts)
+                self._latest[cam] = (packet.image, result, ts, packet.frame_id)
                 self._ui_seq += 1
                 self._ui_cond.notify()
         return result
@@ -174,6 +179,9 @@ class PersonPipeline:
         try:
             if self.cfg.display.show:
                 self._open_ui_window()
+            if self.cfg.display.smooth:
+                self._smooth_ui_loop()
+                return
             seen = 0
             while self._running:
                 with self._ui_cond:
@@ -193,12 +201,46 @@ class PersonPipeline:
             if self.cfg.display.show:
                 cv2.destroyAllWindows()
 
+    def _smooth_ui_loop(self) -> None:
+        """display.smooth: redraw at the video's frame rate with every camera's newest decoded frame (also the ones
+        that skipped detection), overlaid with that camera's newest result. The video plays smoothly; the boxes are
+        those of the last processed frame, so they trail moving people by the processing latency. Sources without
+        such frames (opencv / gstreamer backends) show the processed frame as before."""
+        fps = max((cam.source.fps for cam in self.cameras if cam.source is not None and cam.source.fps), default=0.0)
+        period = 1.0 / (fps or 30.0)
+        seen, seen_result = {}, -1
+        next_t = time.monotonic()
+        while self._running:
+            with self._ui_cond:
+                latest = dict(self._latest)
+                result_seq = self._ui_seq
+            if len(latest) == len(self.cameras):  # every camera has a result
+                view, changed = {}, result_seq != seen_result
+                for cam in self.cameras:
+                    image, result, ts, fid = latest[cam]
+                    disp = cam.source.latest_display() if cam.source is not None else None
+                    if disp is not None:
+                        seq, image, fid, decoded_at = disp
+                        ts = self._time_at(cam, fid, decoded_at)
+                        changed |= seen.get(cam) != seq
+                        seen[cam] = seq
+                    view[cam] = (image, result, ts, fid)
+                if changed:
+                    seen_result = result_seq
+                    t = time.perf_counter()
+                    self._draw_gallery_ui(view)
+                    self._ui_draw_s += time.perf_counter() - t
+            if self.cfg.display.show and cv2.waitKey(1) & 0xFF == ord("q"):
+                self._running = False
+            next_t = max(next_t + period, time.monotonic() - period)  # never try to catch up more than one frame
+            time.sleep(max(next_t - time.monotonic(), 0.0))
+
     def _draw_gallery_ui(self, latest: dict) -> None:
         from .gallery_ui import render
 
         frames, cam_ids, ts, boxes = [], [], [], {}
         for cam in self.cameras:
-            image, result, t = latest[cam]
+            image, result, t, _ = latest[cam]
             cid = self._camera_ids[cam]
             frames.append(image)
             cam_ids.append(cid)
@@ -209,7 +251,7 @@ class PersonPipeline:
             boxes[cid] = [({"track_id": int(tid), "person_id": result.person_ids[i], "tracked": bool(tid >= 0),
                             "conf": float(result.detections.conf[i])}, result.detections.xyxy[i])
                           for i, tid in enumerate(result.track_ids)]
-        first = latest[self.cameras[0]][1].packet
+        first_frame = latest[self.cameras[0]][3]
         # fps = 1 / mean latency (decode -> result), throughput = frames actually finished per second (camera.py)
         perf = [f"fps {cam.fps:.1f}  throughput {cam.throughput:.1f}" for cam in self.cameras]
         if self._ui_panel:
@@ -217,12 +259,12 @@ class PersonPipeline:
             gid_of = {(cid, tid): g for (cid, tid), g in st["gid"].items()}
             info = {"title": f"Shared gallery ({self.cfg.gallery.service_url})", "source": "pipeline",
                     "tick": st["tick"], "sent": st["sent"], "records": st["records"], "post_ms": st["post_ms"],
-                    "frame": first.frame_id, "perf": perf}
+                    "frame": first_frame, "perf": perf}
             canvas = render(frames, cam_ids, boxes, gid_of, st["mapping"], st["stats"], info, st["events"], self.tz,
                             ts, self.layout, self._panel_cache, st["sent"],  # panel redrawn only after a new batch
                             box_type=self.cfg.display.box_type)
         else:
-            canvas = render(frames, cam_ids, boxes, None, [], {}, {"frame": first.frame_id, "perf": perf}, [], self.tz, ts,
+            canvas = render(frames, cam_ids, boxes, None, [], {}, {"frame": first_frame, "perf": perf}, [], self.tz, ts,
                             self.layout, panel=False, box_type=self.cfg.display.box_type)
         if self.cfg.display.save_path:
             if self._ui_writer is None:
@@ -235,6 +277,7 @@ class PersonPipeline:
             self._ui_writer.write(canvas)
         if self.cfg.display.show:
             cv2.imshow(self.UI_WINDOW, canvas)
+        self._ui_draws += 1
 
     def _open_ui_window(self) -> None:
         cv2.namedWindow(self.UI_WINDOW, cv2.WINDOW_NORMAL)
@@ -249,6 +292,7 @@ class PersonPipeline:
         for cam in self.cameras:
             cam.start()
         last_report = time.monotonic()
+        last_draws, last_draw_s = 0, 0.0
         self._running = True
         if self.layout is not None:
             self._ui_thread = threading.Thread(target=self._ui_loop, name="gallery-ui", daemon=True)
@@ -283,6 +327,12 @@ class PersonPipeline:
                             print(line)
                     if self.service is not None:
                         print(self.service.stats_line())
+                    if self._ui_thread is not None:
+                        draws, draw_s = self._ui_draws, self._ui_draw_s
+                        ms = (draw_s - last_draw_s) / max(draws - last_draws, 1) * 1000
+                        print(f"[stats ui] {(draws - last_draws) / (now - last_report):.1f} fps drawn"
+                              f"{f', draw {ms:.0f}ms (smooth)' if self.cfg.display.smooth else ''}")
+                        last_draws, last_draw_s = draws, draw_s
                     last_report = now
         finally:
             if self.service is not None:

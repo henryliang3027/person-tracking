@@ -12,6 +12,7 @@ import time
 from abc import ABC, abstractmethod
 
 import cv2
+import numpy as np
 
 from .config import SourceConfig
 from .types import FramePacket
@@ -51,6 +52,11 @@ class FrameSource(ABC):
                 return None
             self._last_returned_id = self._latest.frame_id
             return self._latest
+
+    def latest_display(self) -> tuple[int, np.ndarray, int, float] | None:
+        """(seq, image, frame number, decode time) of the newest decoded frame, also the ones that skipped detection,
+        for showing the video at its own frame rate; None if this source has no such frames (seq bumps per frame)."""
+        return None
 
     @property
     def finished(self) -> bool:
@@ -159,6 +165,17 @@ class GStreamerSource(FrameSource):
     def _decode_str(self) -> str:
         """Source and decoder, scaled to gst_size; ends in raw video of any format."""
         url = self.cfg.url
+        size = self.cfg.gst_size
+        if self.cfg.hw_decode and url.startswith("rtsp://"):
+            # VDEC decode + MDP scale / BGR: nothing on the CPU. The VDEC aborts on a P-frame before the first SPS/PPS
+            # (a live stream starts mid-GOP): gate_until_keyframe() drops everything before the first keyframe
+            wh = f"width={size[0]},height={size[1]}," if size else ""
+            return (
+                f"rtspsrc location={url} latency=0 protocols={self.cfg.transport} drop-on-latency=true ! "
+                f"rtph264depay ! h264parse name={KEYFRAME_GATE} config-interval=-1 ! "
+                f"video/x-h264,stream-format=byte-stream,alignment=au ! v4l2h264dec ! v4l2convert ! "
+                f"video/x-raw,{wh}format=BGR"
+            )
         if os.path.isfile(url):
             src = f'filesrc location="{url}" ! decodebin'
         elif url.startswith("rtsp://"):
@@ -168,7 +185,6 @@ class GStreamerSource(FrameSource):
             )
         else:
             src = f"uridecodebin uri={url}"
-        size = self.cfg.gst_size
         return f"{src} ! videoscale ! video/x-raw,width={size[0]},height={size[1]}" if size else src
 
     def _pipeline_str(self) -> str:
@@ -194,6 +210,7 @@ class GStreamerSource(FrameSource):
                 self._finish()
                 return
             sink = pipeline.get_by_name("sink")
+            gate_until_keyframe(pipeline)
             pipeline.set_state(Gst.State.PLAYING)
             bus = pipeline.get_bus()
             print(f"[capture] gstreamer pipeline: {self._pipeline_str()}")
@@ -232,6 +249,29 @@ class GStreamerSource(FrameSource):
             if self._running:
                 print(f"[capture] stream lost, reconnecting in {self.cfg.reconnect_delay_s}s")
                 time.sleep(self.cfg.reconnect_delay_s)
+
+
+KEYFRAME_GATE = "keyframe_gate"  # name of the h264parse a hardware-decode pipeline gates
+
+
+def gate_until_keyframe(pipeline) -> None:
+    """Drop the H.264 access units before the first keyframe at the element named KEYFRAME_GATE, if there is one."""
+    from gi.repository import Gst
+
+    parse = pipeline.get_by_name(KEYFRAME_GATE)
+    if parse is None:
+        return
+    seen = [False]
+
+    def probe(pad, info):
+        buf = info.get_buffer()
+        if not seen[0]:
+            if buf is None or buf.has_flags(Gst.BufferFlags.DELTA_UNIT):
+                return Gst.PadProbeReturn.DROP
+            seen[0] = True
+        return Gst.PadProbeReturn.OK
+
+    parse.get_static_pad("src").add_probe(Gst.PadProbeType.BUFFER, probe)
 
 
 _BACKENDS = {"opencv": OpenCVSource, "gstreamer": GStreamerSource}

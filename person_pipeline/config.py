@@ -37,6 +37,10 @@ class SourceConfig:
     gst_decode: str = "rtph264depay ! h264parse ! avdec_h264"
     gst_size: list = field(default_factory=list)  # [w, h]: scale right after decoding; empty = native size
     gst_convert_threads: int = 1  # videoconvert n-threads (BGR conversion of large frames is CPU heavy)
+    # gstreamer / nnstreamer, rtsp:// H.264 only: decode on the MediaTek VDEC (v4l2h264dec) and scale / convert to BGR
+    # on the MDP (v4l2convert) instead of avdec_h264 + videoscale + videoconvert on the CPU (Genio 720, one 3840x1920
+    # 30 fps camera: ~60% of a core instead of ~200%). Files keep decodebin (the VDEC's MPEG-4 limit is 2048x1088).
+    hw_decode: bool = False
 
 
 @dataclass
@@ -45,6 +49,9 @@ class DetectorConfig:
     imgsz: int | list = 1920  # nnstreamer: the .dla input, int (square) or [w, h]
     conf: float = 0.1
     iou: float = 0.7  # NMS IoU; used by the .dla decode (source.backend nnstreamer), Ultralytics uses its own 0.7
+    # nnstreamer: input tensor type of the .dla. float32 = pixels / 255 (fp32 .dla) | uint8 = raw pixels (INT8 .dla
+    # compiled with a uint8 input, scale 1/255)
+    input_dtype: str = "float32"
     device: Any = 0
     half: bool = True
 
@@ -101,6 +108,10 @@ class DisplayConfig:
     # portrait / landscape layout: combined = one box per track in its ID's color (ID above, YOLO confidence below) |
     # separated = red track box + red ID tag, green YOLO detection box + green confidence tag
     box_type: str = "combined"
+    # portrait / landscape layout: redraw at the video's frame rate with every decoded frame and the newest boxes
+    # (boxes trail by the processing latency), instead of only the processed frames (choppy when processing is slower
+    # than the stream). Needs a source that hands out every frame: source.backend nnstreamer (Genio); others ignore it
+    smooth: bool = True
 
 
 @dataclass

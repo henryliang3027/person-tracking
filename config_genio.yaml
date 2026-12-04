@@ -25,11 +25,21 @@ source:
   # pixel thresholds below are in this size.
   gst_size: [1920, 960]
   gst_convert_threads: 4
+  # rtsp:// H.264 cameras: decode on the VDEC and scale / convert on the MDP instead of the CPU (one 3840x1920 30 fps
+  # stream: ~60% of a core instead of ~200%). Video files still decode on the CPU (MPEG-4 above the VDEC's 2048x1088)
+  hw_decode: true
 
 detector:
-  weights: /py/NNstreamer/yolov8s_1920_960_fp32.dla   # raw-head YOLOv8s (plain resize, no letterbox)
-  imgsz: [1920, 960]   # [w, h] the .dla was compiled for; 640 for /py/NNstreamer/yolov8s_fp32.dla
-  conf: 0.55
+  # raw-head YOLOv8s (plain resize, no letterbox); imgsz = the input the .dla was compiled for.
+  # yolov8s_1920_960_int8.dla: INT8, uint8 input, calibrated on 100 frames of our cameras (other days than the GT
+  # clips). Vs GT (184542 clips, every 5th frame): AP50 0.957 for int8 and fp32 alike; int8 scores run a bit lower,
+  # so conf 0.5 (P 0.955 R 0.943) ~ fp32 at 0.55 (P 0.961 R 0.924). NPU ~82 ms a frame (fp32 ~122 ms) and no float
+  # conversion on the CPU. yolov8s_fp32.dla (imgsz 640, 2:1 stretched to 1:1) only reaches R 0.41 at conf 0.55.
+  # fp32 1920: weights /py/NNstreamer/yolov8s_1920_960_fp32.dla, input_dtype float32, conf 0.55
+  weights: /py/NNstreamer/yolov8s_1920_960_int8.dla
+  imgsz: [1920, 960]
+  input_dtype: uint8       # float32 for the fp32 .dla files
+  conf: 0.5
   iou: 0.7
 
 tracker:
@@ -77,6 +87,12 @@ display:
   # (person_pipeline/gallery_ui.py, same UI as simulate.py); with --gallery shared the shared gallery panel follows
   # below them, per_camera shows only the cameras.
   layout: portrait
+  # combined: one box per track in its ID's color, ID above, YOLO confidence below
+  # separated: track box red with a red ID tag above, YOLO detection box green with a green confidence tag below
+  box_type: combined
+  # true: the video plays at its own frame rate (every decoded frame shown) with the newest boxes drawn on it, which
+  # trail moving people by the processing latency. false: only processed frames are shown (choppy at ~3-15 fps)
+  smooth: true
 
 cupola:
   enabled: true
