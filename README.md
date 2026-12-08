@@ -50,6 +50,22 @@ bash scripts/run_nt98800.sh --box-type separated --no-cupola --sink kmssink
 scripts/deploy_genio.sh root@192.168.51.47 /py/integrate
 ```
 
+### NT98800：用兩支測試影片執行
+
+```bash
+cd /root/person-tracking && bash scripts/run_nt98800.sh --source /mnt/mtd/integrate_videos/51_203_20261201_184542_184642.mp4 /mnt/mtd/integrate_videos/51_205_20261201_184542_184642.mp4 --no-cupola --box-type separated --sink opencv
+```
+
+- 影片是 `/run/media/ubuntu/TRANS32_2/30FPS/RTMP/Sample/` 那兩支 4K MPEG-4 轉成的 H.264 1920×960 版本
+  （NT98800 的硬體解碼器只吃 H.264）；第一支取代 cam1（51_203），第二支取代 cam2（51_205）。
+- 要用 `scripts/run_nt98800.sh`，不要直接 `python main.py`：它會設定 Novatek 的 GStreamer 環境、指定 `configs/nt98800.yaml`，
+  從 ssh 執行時也會把視窗開到板子接的螢幕上。
+- `--no-cupola`：用錄影檔測試時一定要加，否則框會推到 Cupola 真實攝影機的畫面上。
+- `--box-type separated`：紅色追蹤框 + ID，綠色偵測框 + 信心值（`combined` = 一個框依 ID 上色）。
+- `--sink opencv`：桌面上的 OpenCV 視窗，按 `q` 結束；`kmssink` = 全螢幕直出 HDMI（最順，結束後桌面自動回來），
+  `wayland` = weston 上的全螢幕視窗。其他兩種用 Ctrl+C 結束。
+- 不加 `--source` 就是讀 `configs/nt98800.yaml` 裡的兩台 live 攝影機（RTSP）。
+
 Commit 訊息加平台前綴：`[common]`、`[amd]`、`[genio]`、`[nt98800]`。改到共用程式時，盡量在三個平台都跑一次。
 
 ## 偵測準確度（AP50 / AP50:95，每 5 幀取樣）
