@@ -6,7 +6,7 @@
 |---|---|---|---|---|
 | AMD 主機（GPU） | `configs/amd.yaml` | Ultralytics YOLO（`opencv` / `gstreamer`） | onnxruntime | `python main.py` |
 | MediaTek Genio 720 | `configs/genio720.yaml` | YOLOv8s `.dla`，NNStreamer（`nnstreamer`） | onnxruntime NeuronEP | `scripts/deploy_genio.sh` 部署後在板子上 `python3 main.py` |
-| Novatek NT98800 | `configs/nt98800.yaml` | YOLO26s 1920×960 `.bin`，NPU（`nvtnpu`） | NPU `.bin` | `bash scripts/run_nt98800.sh` |
+| Novatek NT98800 | `configs/nt98800.yaml` | YOLO26s INT8 1920×960 `.bin`，NPU（`nvtnpu`） | NPU `.bin`（INT8） | `bash scripts/run_nt98800.sh` |
 
 追蹤（ByteTrack）、Re-ID 選框、Gallery、顯示和 Cupola 推送三個平台共用。
 
@@ -63,11 +63,11 @@ Commit 訊息加平台前綴：`[common]`、`[amd]`、`[genio]`、`[nt98800]`。
 | AMD 主機 | yolo26m（Ultralytics PyTorch） | 1920×960 | FP16 |
 | Genio 720 | yolov8s `.dla`（`yolov8s_1920_960_fp32.dla`） | 1920×960 | FP32 |
 | Genio 720 | yolov8s `.dla`（`yolov8s_1920_960_int8.dla`） | 1920×960 | INT8（100 張校正幀） |
-| NT98800 | yolo26s `.bin`（`yolo26s_1920x960_ltrb_genio100.bin`） | 1920×960 NV12 | INT8（同一組 100 張校正幀），框在 CPU 以 float 解碼 |
+| NT98800 | yolo26s-int8 `.bin`（`yolo26s_1920x960_ltrb_genio100.bin`） | 1920×960 NV12 | INT8（同一組 100 張校正幀），框在 CPU 以 float 解碼 |
 
 ### AP50
 
-| 影片（攝影機） | AMD<br>yolo26m 1920 | Genio<br>yolov8s 1920 | Genio<br>yolov8s-int8 1920 | NT98800<br>yolo26s 1920 |
+| 影片（攝影機） | AMD<br>yolo26m 1920 | Genio<br>yolov8s 1920 | Genio<br>yolov8s-int8 1920 | NT98800<br>yolo26s-int8 1920 |
 |---|---|---|---|---|
 | 170042（51_203） | 0.874 | 0.898 | 0.903 | 0.903 |
 | 170225（51_203） | 0.931 | 0.926 | 0.934 | 0.959 |
@@ -79,7 +79,7 @@ Commit 訊息加平台前綴：`[common]`、`[amd]`、`[genio]`、`[nt98800]`。
 
 ### AP50:95
 
-| 影片（攝影機） | AMD<br>yolo26m 1920 | Genio<br>yolov8s 1920 | Genio<br>yolov8s-int8 1920 | NT98800<br>yolo26s 1920 |
+| 影片（攝影機） | AMD<br>yolo26m 1920 | Genio<br>yolov8s 1920 | Genio<br>yolov8s-int8 1920 | NT98800<br>yolo26s-int8 1920 |
 |---|---|---|---|---|
 | 170042（51_203） | 0.778 | 0.734 | 0.732 | 0.716 |
 | 170225（51_203） | 0.881 | 0.837 | 0.840 | 0.824 |
@@ -91,7 +91,7 @@ Commit 訊息加平台前綴：`[common]`、`[amd]`、`[genio]`、`[nt98800]`。
 
 說明：
 - AMD / Genio 三欄取自 `ultralytics_yolo_test/groundtruth/genio/RESULTS.md`（2,880 幀、10,168 個 GT 框）。
-- NT98800 欄是板子上實跑的結果，NMS IoU 0.7（與 Ultralytics 預設相同）。NT98800 的硬體解碼器會少掉每部取樣影片的最後 4 幀，
+- NT98800 欄是 INT8 模型在板子 NPU 上實跑的結果，NMS IoU 0.7（與 Ultralytics 預設相同）。NT98800 的硬體解碼器會少掉每部取樣影片的最後 4 幀，
   所以是 2,856 幀、10,084 個 GT 框；只算實際處理到的幀。
 - NT98800 部署設定（`configs/nt98800.yaml`：NMS IoU 0.45 + contain 0.7，減少 INT8 重複框）合併為 AP50 0.901、AP50:95 0.679。
 - 低信心分數也計入 AP（NT98800 用 conf 0.001）；實際執行時的門檻是設定檔的 `detector.conf`。INT8 模型的分數普遍比 float 低約 0.05，
