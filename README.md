@@ -1,3 +1,61 @@
+# Person Tracking：多攝影機人員偵測、追蹤與 Re-ID
+
+同一份程式跑在三個平台，平台差異只在 `configs/` 的設定檔和 `person_pipeline/backends/` 的解碼／偵測後端：
+
+| 平台 | 設定檔 | 偵測（`source.backend`） | Re-ID | 怎麼執行 |
+|---|---|---|---|---|
+| AMD 主機（GPU） | `configs/amd.yaml` | Ultralytics YOLO（`opencv` / `gstreamer`） | onnxruntime | `python main.py` |
+| MediaTek Genio 720 | `configs/genio720.yaml` | YOLOv8s `.dla`，NNStreamer（`nnstreamer`） | onnxruntime NeuronEP | `scripts/deploy_genio.sh` 部署後在板子上 `python3 main.py` |
+| Novatek NT98800 | `configs/nt98800.yaml` | YOLO26s 1920×960 `.bin`，NPU（`nvtnpu`） | NPU `.bin` | `bash scripts/run_nt98800.sh` |
+
+追蹤（ByteTrack）、Re-ID 選框、Gallery、顯示和 Cupola 推送三個平台共用。
+
+## Repo 結構
+
+```
+main.py                     # 即時 pipeline 進入點
+record.py                   # 離線：影片 → track-update 紀錄
+configs/                    # amd.yaml / genio720.yaml / nt98800.yaml
+person_pipeline/            # 共用核心
+├── backends/               # 平台專屬，只有選到時才 import
+│   ├── genio.py            #   MediaTek Genio：NNStreamer + .dla
+│   └── nt98800.py          #   Novatek NT98800：v4l2 解碼 + libnvtnpu（ctypes）
+├── display_sink.py         # 顯示輸出：opencv / kmssink / wayland（--sink）
+└── ...                     # pipeline、camera、tracker、reid、gallery、visualizer、cupola …
+native/nt98800/             # NPU C 函式庫 libnvtnpu.so、yolo26_npu HDMI demo
+model_conversion/nt98800/   # ONNX 切割 + Novaic compiler.V30 轉換腳本
+scripts/                    # run_nt98800.sh、setup_nt98800.sh、deploy_genio.sh、record_folder.sh
+tools/                      # 量測／驗證工具；tools/genio/ 是 Genio 板子上用的
+docs/                       # 讀碼導覽、gallery 流程、shared gallery 規劃
+models/                     # 模型檔放這裡（不進 git，見 models/MODELS.md）
+```
+
+設定檔裡的相對路徑以設定檔所在資料夾為基準（`configs/`）。不加 `--config` 時，先找 repo 根目錄的 `config.yaml`
+（本機自己的設定，不進 git），沒有就用 `configs/amd.yaml`。
+
+## 各平台快速開始
+
+```bash
+# AMD 主機
+git clone https://github.com/henryliang3027/person-tracking.git ~/Documents/Github/person-tracking
+cd ~/Documents/Github/person-tracking
+python main.py --source a.mp4 b.mp4 --no-cupola          # 模型放 models/，見 models/MODELS.md
+
+# NT98800（Ubuntu 24.04 + Novatek BSP）
+git clone https://github.com/henryliang3027/person-tracking.git /root/person-tracking
+cd /root/person-tracking && bash scripts/setup_nt98800.sh   # 第一次：套件 + 編譯 libnvtnpu.so
+bash scripts/run_nt98800.sh --box-type separated --no-cupola --sink kmssink
+
+# Genio 720（Yocto，沒有 git）：從 AMD 主機部署
+scripts/deploy_genio.sh root@192.168.51.47 /py/integrate
+```
+
+Commit 訊息加平台前綴：`[common]`、`[amd]`、`[genio]`、`[nt98800]`。改到共用程式時，盡量在三個平台都跑一次。
+
+以下是 pipeline 本身的說明（以 AMD 主機為例；文中的 `config.yaml` 指 `configs/amd.yaml`）。
+
+---
+
 # 即時人員偵測、追蹤與 Re-ID Pipeline
 
 從 RTSP 串流讀取 3840×1920 全景畫面，依序做人員偵測（YOLO）、多目標追蹤（ByteTrack 或 TrackTrack）、外觀特徵擷取（Re-ID），再由 Gallery 維護每個人的長期 ID。人被隔板擋住、走出畫面後再回來時，仍能拿回原本的 ID。
@@ -71,8 +129,12 @@ Ultralytics YOLO（預設 `yolo26m.pt`），只保留 COCO `person` 類別。全
 ## 檔案結構
 
 ```
-integrate/
-├── config.yaml              # 所有參數
+person-tracking/
+├── configs/amd.yaml         # 所有參數（Genio / NT98800 各有自己的檔）
+├── main.py                  # 進入點（命令列參數）
+└── person_pipeline/
+    ├── backends/            # 平台專屬的解碼 + 偵測（genio.py、nt98800.py）
+    ├── display_sink.py      # 顯示輸出（opencv / kmssink / wayland）
 ├── main.py                  # 進入點（命令列參數）
 └── person_pipeline/
     ├── config.py            # 讀 config.yaml → 有型別的 dataclass，打錯 key 會直接報錯
@@ -103,40 +165,40 @@ integrate/
 
 ## 安裝
 
-所有套件都裝在專案的虛擬環境 `pvenv`：
+AMD 主機的套件裝在 `ultralytics_yolo_test` 的虛擬環境 `pvenv`（下面的指令都用它）：
 
 ```bash
-cd /home/ubuntu/Documents/Github/ultralytics_yolo_test
+cd ~/Documents/Github/ultralytics_yolo_test
 pvenv/bin/python -m pip install ultralytics onnxruntime python-socketio requests websocket-client
 ```
 
-需要的模型檔（路徑可在 `config.yaml` 修改）：
+需要的模型檔放在 repo 的 `models/`（不進 git；路徑可在 `configs/amd.yaml` 修改），清單見 `models/MODELS.md`：
 
 | 檔案 | 預設位置 |
 |---|---|
-| YOLO | `../yolo26m.pt`（專案根目錄） |
-| Re-ID | `../../py/MediaMTX/resnet50_market1501_aicity156.onnx` |
+| YOLO | `models/yolo26m.pt` |
+| Re-ID | `models/resnet50_market1501_aicity156.onnx` |
 
-`config.yaml` 裡的相對路徑都以 `config.yaml` 所在的資料夾為基準。
+設定檔裡的相對路徑都以設定檔所在的資料夾（`configs/`）為基準。
 
 ## 執行
 
 ```bash
-cd /home/ubuntu/Documents/Github/ultralytics_yolo_test/integrate
+cd ~/Documents/Github/person-tracking
 
 # 讀 config.yaml 中所有攝影機的 RTSP 串流，每台一個視窗（按 q 結束）
-../pvenv/bin/python main.py
+../ultralytics_yolo_test/pvenv/bin/python main.py
 
 # 不開視窗，把結果錄成影片（Ctrl+C 結束，影片仍會正常存好）
 # 多台攝影機時每台一個檔案：output_cam1.mp4、output_cam2.mp4
-../pvenv/bin/python main.py --no-show --save output.mp4
+../ultralytics_yolo_test/pvenv/bin/python main.py --no-show --save output.mp4
 
 # 用本機影片離線測試（會照影片原本的 fps 播放，模擬即時串流）
 # 給幾個來源就跑幾台：依序取代 cameras 清單的 url，空白或逗號分隔都可以
-../pvenv/bin/python main.py --source ../videos/51_203_20261111_153342_153431.mp4 --no-cupola
+../ultralytics_yolo_test/pvenv/bin/python main.py --source ../ultralytics_yolo_test/videos/51_203_20261111_153342_153431.mp4 --no-cupola
 
 # 指定其他設定檔、改用 GStreamer 讀取
-../pvenv/bin/python main.py --config my_config.yaml --backend gstreamer
+../ultralytics_yolo_test/pvenv/bin/python main.py --config my_config.yaml --backend gstreamer
 ```
 
 ### 用兩台攝影機的本機影片測試
@@ -144,10 +206,10 @@ cd /home/ubuntu/Documents/Github/ultralytics_yolo_test/integrate
 `videos/` 裡同一時段的兩支影片（51_203 和 51_205）一起跑：
 
 ```bash
-cd /home/ubuntu/Documents/Github/ultralytics_yolo_test/integrate
+cd ~/Documents/Github/person-tracking
 
-../pvenv/bin/python main.py \
-    --source ../videos/51_203_20261111_153342_153431.mp4 ../videos/51_205_20261111_153342_153431.mp4 \
+../ultralytics_yolo_test/pvenv/bin/python main.py \
+    --source ../ultralytics_yolo_test/videos/51_203_20261111_153342_153431.mp4 ../ultralytics_yolo_test/videos/51_205_20261111_153342_153431.mp4 \
     --no-cupola
 ```
 
@@ -166,21 +228,21 @@ cd /home/ubuntu/Documents/Github/ultralytics_yolo_test/integrate
 | person ID | 每台各自從 1 開始編號；同一個人在兩台的 ID 不一定相同 | 同一個人在兩台拿到同一個 ID |
 | 畫面上的標籤 | `ID 1`、`ID 2`… | `G001`、`G002`… |
 | 比對門檻 | `match_threshold`（0.65） | 這台已看過的人用 `match_threshold`（0.65）；這台**沒看過**、只在另一台出現過的人，要達到更嚴格的 `cross_camera_threshold`（0.80）才算同一人 |
-| 適合 | 單台追蹤；跨攝影機比對交給 `../shared_gallery/` 服務 | 直接在畫面上看兩台之間的 ID 是否對得上 |
+| 適合 | 單台追蹤；跨攝影機比對交給 `../ultralytics_yolo_test/shared_gallery/` 服務 | 直接在畫面上看兩台之間的 ID 是否對得上 |
 
 ```bash
 # separated gallery：每台各自編號（預設）
-../pvenv/bin/python main.py \
-    --source ../videos/51_203_20261111_153342_153431.mp4 ../videos/51_205_20261111_153342_153431.mp4 \
+../ultralytics_yolo_test/pvenv/bin/python main.py \
+    --source ../ultralytics_yolo_test/videos/51_203_20261111_153342_153431.mp4 ../ultralytics_yolo_test/videos/51_205_20261111_153342_153431.mp4 \
     --no-cupola --gallery per_camera
 
 # shared gallery：兩台共用一個 gallery，同一個人在兩台拿到同一個 ID
-../pvenv/bin/python main.py \
-    --source ../videos/51_203_20261111_153342_153431.mp4 ../videos/51_205_20261111_153342_153431.mp4 \
+../ultralytics_yolo_test/pvenv/bin/python main.py \
+    --source ../ultralytics_yolo_test/videos/51_203_20261111_153342_153431.mp4 ../ultralytics_yolo_test/videos/51_205_20261111_153342_153431.mp4 \
     --no-cupola --gallery shared
 ```
 
-兩台攝影機時，兩種模式都用和 `../shared_gallery/simulate.sh` 一樣的版面（`config.yaml` 的 `display.layout: landscape`，
+兩台攝影機時，兩種模式都用和 `../ultralytics_yolo_test/shared_gallery/simulate.sh` 一樣的版面（`config.yaml` 的 `display.layout: landscape`，
 1920x1080）：左邊 camera 51_203 在上、51_205 在下。人物框**上方是 ID、下方是 YOLO confidence**：
 
 - `--gallery per_camera`：ID 是每台自己的 person_id（tracker + 本專案 Re-ID gallery 給的，標 `ID n`，還沒認出時 `T<track> ?`）；
@@ -214,17 +276,17 @@ cd /home/ubuntu/Documents/Github/ultralytics_yolo_test/integrate
 cd ~/Documents/Github/ext/reid-heatmap && docker compose up -d service && curl 127.0.0.1:8765/health
 
 # 2. 跑 pipeline
-cd ~/Documents/Github/ultralytics_yolo_test/integrate
-../pvenv/bin/python main.py --source <51_203 影片> <51_205 影片> --no-cupola --gallery shared
+cd ~/Documents/Github/person-tracking
+../ultralytics_yolo_test/pvenv/bin/python main.py --source <51_203 影片> <51_205 影片> --no-cupola --gallery shared
 
 # 改連別的位址 / 改回程式內的 shared gallery
-../pvenv/bin/python main.py ... --gallery shared --gallery-service http://127.0.0.1:8766
-../pvenv/bin/python main.py ... --gallery shared --gallery-service none
+../ultralytics_yolo_test/pvenv/bin/python main.py ... --gallery shared --gallery-service http://127.0.0.1:8766
+../ultralytics_yolo_test/pvenv/bin/python main.py ... --gallery shared --gallery-service none
 ```
 
 連不到服務時，程式在啟動階段就會停下並提示。如果是執行途中服務掛掉，pipeline 會繼續跑，
 只是全域 ID 不再更新（統計行的 `failed` 會增加）。
-注意：我自己的 `../shared_gallery/service.py` 只收帶 `person_id` 的 record，不收 `track_id`，不能當作這裡的服務。
+注意：我自己的 `../ultralytics_yolo_test/shared_gallery/service.py` 只收帶 `person_id` 的 record，不收 `track_id`，不能當作這裡的服務。
 
 - （程式內 shared gallery）跨攝影機門檻 0.80，是在這兩支 49 秒影片上調出來的。用 0.65 時，兩台各有一位坐著的不同人被合成同一個 ID；0.80 時只留下真正同一人的那組。換場景或影片更長時要再確認。
 - `record.py` 不管設定都固定用 separated gallery，因為它輸出的 track update 帶的是每台各自的 person ID，跨攝影機比對由 shared gallery 服務負責。
@@ -233,9 +295,9 @@ cd ~/Documents/Github/ultralytics_yolo_test/integrate
 
 ```bash
 # 不開視窗，把結果錄成影片（產生 out_cam1.mp4、out_cam2.mp4），Ctrl+C 結束
-../pvenv/bin/python main.py \
-    --source ../videos/51_203_20261111_153342_153431.mp4 ../videos/51_205_20261111_153342_153431.mp4 \
-    --no-cupola --no-show --save ../results/main_test/out.mp4
+../ultralytics_yolo_test/pvenv/bin/python main.py \
+    --source ../ultralytics_yolo_test/videos/51_203_20261111_153342_153431.mp4 ../ultralytics_yolo_test/videos/51_205_20261111_153342_153431.mp4 \
+    --no-cupola --no-show --save results/main_test/out.mp4
 ```
 
 ### 統計輸出
@@ -274,65 +336,65 @@ cd ~/Documents/Github/ultralytics_yolo_test/integrate
 框寫成一批，存成 `tracklets.jsonl`。依 `--id-type` 有三種輸出（詳見下方「ID 類型」）：
 
 - **`--id-type pid`（預設）**：record 帶 `person_id`。這是和 shared gallery 共用的介面（欄位、時區、送出時機、驗證定義在
-  `person_pipeline/track_update_contract.py`，要改先講好；接收端見 `../shared_gallery/README.md`），也是 CVAT 預標
-  （`../groundtruth/tracklets_to_mot.py`）和 `visualize_track_updates.py` 唯一能讀的格式。
+  `person_pipeline/track_update_contract.py`，要改先講好；接收端見 `../ultralytics_yolo_test/shared_gallery/README.md`），也是 CVAT 預標
+  （`../ultralytics_yolo_test/groundtruth/tracklets_to_mot.py`）和 `tools/visualize_track_updates.py` 唯一能讀的格式。
 - **`--id-type tid`**：record 帶 `track_id`，每條 tracker track 一筆，用來做 tracklet 資料。
 - **`--id-type both`**：跟 tid 一樣每條 track 一筆，但 record 同時帶 `track_id` 和 `person_id`（還沒有 person_id 時是 `null`）。
 
 需要完整環境（`pvenv`、GPU、模型）。兩台影片要是同一段時間。
 
 ```bash
-cd /home/ubuntu/Documents/Github/ultralytics_yolo_test/integrate
+cd ~/Documents/Github/person-tracking
 
 # 1. 預設（pid）：給 shared gallery、CVAT 預標用
-#    輸出到 ../results/track_updates/20261111_153342_153431/
-../pvenv/bin/python record.py \
-    ../videos/51_203_20261111_153342_153431.mp4 \
-    ../videos/51_205_20261111_153342_153431.mp4 \
+#    輸出到 results/track_updates/20261111_153342_153431/
+../ultralytics_yolo_test/pvenv/bin/python record.py \
+    ../ultralytics_yolo_test/videos/51_203_20261111_153342_153431.mp4 \
+    ../ultralytics_yolo_test/videos/51_205_20261111_153342_153431.mp4 \
     --overwrite
 
 # 2. tracklet 資料（tid）：放到另一個資料夾，免得蓋掉 pid 的輸出
-../pvenv/bin/python record.py \
-    ../videos/51_203_20261111_153342_153431.mp4 \
-    ../videos/51_205_20261111_153342_153431.mp4 \
-    --id-type tid --out ../results/track_updates_tid/20261111_153342_153431 --overwrite
+../ultralytics_yolo_test/pvenv/bin/python record.py \
+    ../ultralytics_yolo_test/videos/51_203_20261111_153342_153431.mp4 \
+    ../ultralytics_yolo_test/videos/51_205_20261111_153342_153431.mp4 \
+    --id-type tid --out results/track_updates_tid/20261111_153342_153431 --overwrite
 
 # 3. 邊跑邊看：兩台上下疊成一個視窗（q 提早結束、空白鍵暫停），pid / tid / both 都可以加
-../pvenv/bin/python record.py \
-    ../videos/51_203_20261111_153342_153431.mp4 \
-    ../videos/51_205_20261111_153342_153431.mp4 \
+../ultralytics_yolo_test/pvenv/bin/python record.py \
+    ../ultralytics_yolo_test/videos/51_203_20261111_153342_153431.mp4 \
+    ../ultralytics_yolo_test/videos/51_205_20261111_153342_153431.mp4 \
     --show --overwrite
 
 # 4. 只檢查現有檔案的格式（不跑模型；pid、tid、both 的檔都可以）
-../pvenv/bin/python record.py \
-    --validate ../results/track_updates/20261111_153342_153431/tracklets.jsonl
+../ultralytics_yolo_test/pvenv/bin/python record.py \
+    --validate results/track_updates/20261111_153342_153431/tracklets.jsonl
 ```
 
 #### 範例：外接硬碟上的影片跑 tid
 
-影片不在 `../videos/` 時，直接給完整路徑。檔名格式不變，時間和 camera_id 還是從檔名取。一定要加 `--out`：不加的話會寫到
+影片不在 `../ultralytics_yolo_test/videos/` 時，直接給完整路徑。檔名格式不變，時間和 camera_id 還是從檔名取。一定要加 `--out`：不加的話會寫到
 pid 的預設位置 `results/track_updates/<tag>/`，再加上 `--overwrite` 就會蓋掉 pid 的輸出。
 
 ```bash
-cd /home/ubuntu/Documents/Github/ultralytics_yolo_test/integrate
+cd ~/Documents/Github/person-tracking
 
 # 匯出：存到 results/track_updates_tid/20261111_153342_153431/（tracklets.jsonl、summary.json）
-../pvenv/bin/python record.py \
+../ultralytics_yolo_test/pvenv/bin/python record.py \
     /run/media/ubuntu/TRANS32_2/Under_1_Minute/51_203_20261111_153342_153431.mp4 \
     /run/media/ubuntu/TRANS32_2/Under_1_Minute/51_205_20261111_153342_153431.mp4 \
     --id-type tid \
-    --out ../results/track_updates_tid/20261111_153342_153431 \
+    --out results/track_updates_tid/20261111_153342_153431 \
     --overwrite
 
 # 檢查格式
-../pvenv/bin/python record.py \
-    --validate ../results/track_updates_tid/20261111_153342_153431/tracklets.jsonl
+../ultralytics_yolo_test/pvenv/bin/python record.py \
+    --validate results/track_updates_tid/20261111_153342_153431/tracklets.jsonl
 ```
 
 - 開始時要印出 `[record] id type tid (...)`，`summary.json` 的 `"id_type"` 要是 `"tid"`。
 - tid 的檔**不能**給 shared gallery 的 `simulate.py` / `service.py`，那邊只吃 pid（record 要有 `person_id`）。
 - 要同時記錄 `track_id` 和 `person_id`，把 `--id-type tid` 換成 `--id-type both`，`--out` 換到另一個資料夾，例如
-  `../results/track_updates_both/20261111_153342_153431`。開始時會印出 `[record] id type both (records carry track_id and person_id)`。
+  `results/track_updates_both/20261111_153342_153431`。開始時會印出 `[record] id type both (records carry track_id and person_id)`。
 
 開始時會印出 ID 類型、攝影機和起始時間，可以用來確認：
 
@@ -374,7 +436,7 @@ camera_id  日期    起始    結束（只用在輸出資料夾名稱）
 預設是 **repo 根目錄的 `results/track_updates/<日期>_<起始>_<結束>/`**，名稱取自**第一支**影片的檔名（不含 camera_id）：
 
 ```
-ultralytics_yolo_test/results/track_updates/20261111_153342_153431/
+person-tracking/results/track_updates/20261111_153342_153431/
 ├── tracklets.jsonl    # 一行一批：{"tick_ts": ..., "records": [...]}
 └── summary.json       # id_type、參數、批數、人數等
 ```
@@ -390,7 +452,7 @@ ultralytics_yolo_test/results/track_updates/20261111_153342_153431/
 | ID 欄位 | `person_id`：這台 gallery 給的人 ID | `track_id`：tracker 給的 track ID | `track_id` 和 `person_id` 都有 |
 | 一筆 record 是 | 一個人；同一人同時有兩個框時只留面積大的 | 一條 track；每條都送，不合併 | 同 tid |
 | 還沒有 person_id 的 track | 不送 | 也送 | 也送，`person_id` 是 `null` |
-| 用途 | shared gallery 的介面、CVAT 預標、`visualize_track_updates.py` | 做 tracklet 資料 | 做 tracklet 資料，並知道每條 track 屬於哪個人 |
+| 用途 | shared gallery 的介面、CVAT 預標、`tools/visualize_track_updates.py` | 做 tracklet 資料 | 做 tracklet 資料，並知道每條 track 屬於哪個人 |
 
 both 的一筆 record：
 
@@ -405,8 +467,8 @@ both 的一筆 record：
 
 - `summary.json` 的 `id_type` 記錄這個檔是哪一種。
 - `track_id` 每台攝影機、每次執行都從 1 開始，不同次執行的檔案會重號。被擋住超過 `track_buffer`（約 2 秒）再出現會換新的 `track_id`。
-- **`tid`、`both` 的檔不是 shared gallery 的介面**，不要送給 `../shared_gallery/`。`../groundtruth/tracklets_to_mot.py` 和
-  `visualize_track_updates.py` 只吃 `pid` 的檔，給 `tid`、`both` 的檔會直接停下並提示。
+- **`tid`、`both` 的檔不是 shared gallery 的介面**，不要送給 `../ultralytics_yolo_test/shared_gallery/`。`../ultralytics_yolo_test/groundtruth/tracklets_to_mot.py` 和
+  `tools/visualize_track_updates.py` 只吃 `pid` 的檔，給 `tid`、`both` 的檔會直接停下並提示。
 
 ### 參數
 
@@ -418,7 +480,7 @@ both 的一筆 record：
 | `--id-type` | `pid` | `pid`：record 帶 `person_id`；`tid`：record 帶 `track_id`；`both`：兩個都帶，見上方「ID 類型」 |
 | `--interval` | 5 | 每幾格送一批（15 fps 時 5 格 = 1/3 秒） |
 | `--out` | `results/track_updates/<日期>_<起始>_<結束>` | 輸出資料夾，裡面固定叫 `tracklets.jsonl` |
-| `--config` | `integrate/config.yaml` | 模型路徑和門檻 |
+| `--config` | `config.yaml` 或 `configs/amd.yaml` | 模型路徑和門檻 |
 | `--overwrite` | 關 | 覆蓋已有的檔案 |
 | `--validate JSONL` | — | 只檢查檔案格式就結束 |
 | `--show` | 關 | 邊跑邊顯示兩台畫面（q 結束、空白鍵暫停） |

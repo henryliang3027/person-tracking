@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+pvenv/
+
+# models, videos and run outputs never go into git (see models/MODELS.md)
+models/*
+!models/MODELS.md
+*.pt
+*.onnx
+*.dla
+*.bin
+*.tflite
+*.mp4
+*.ts
+*.avi
+results/
+
+# this machine's own config (main.py uses ./config.yaml before configs/amd.yaml)
+/config.yaml
+
+# native build outputs (native/nt98800)
+*.so
+*.o
+native/nt98800/yolo26_npu
+# Novatek SDK headers / libvos.a are not redistributed here (see native/nt98800/Makefile)
+native/nt98800/inc/
+native/nt98800/lib/
+
+# editor / assistant tooling
+.claude/settings.local.json
+.trail/
+graft/
+.vscode/
+.idea/

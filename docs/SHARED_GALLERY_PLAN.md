@@ -43,7 +43,7 @@ With that file, your colleague can:
 
 ### 5. Git workflow
 
-- Make the first commit (`integrate/` hasn't been committed yet) and push it to a shared remote.
+- Make the first commit and push it to a shared remote (done: github.com/henryliang3027/person-tracking).
 - Your colleague works on a branch such as `shared-gallery` and merges through a pull request.
 - Final check: run it on the live cameras together.
 

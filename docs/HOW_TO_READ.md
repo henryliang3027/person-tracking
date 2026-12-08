@@ -271,8 +271,8 @@ for row in out:
 光讀不夠，**改一下、跑一下、看輸出**最快懂。以下都用本機影片測，不用連攝影機：
 
 ```bash
-cd /home/ubuntu/Documents/Github/ultralytics_yolo_test/integrate
-../pvenv/bin/python main.py --source ../videos/test1.mp4 --no-cupola
+cd ~/Documents/Github/person-tracking
+../ultralytics_yolo_test/pvenv/bin/python main.py --source ../ultralytics_yolo_test/videos/test1.mp4 --no-cupola
 ```
 
 `--no-cupola` 讓測試影片的框不要推到 Cupola 的真實攝影機畫面上。
@@ -298,7 +298,7 @@ print(self._frame_idx, list(zip(track_ids.tolist(), person_ids)))
 **練習 4：兩台攝影機。** 給兩支影片，會開兩個視窗，統計也是每台一行：
 
 ```bash
-../pvenv/bin/python main.py --source ../videos/51_203_output20261106_095222.mp4 ../videos/51_205_output20261106_095222.mp4 --no-cupola
+../ultralytics_yolo_test/pvenv/bin/python main.py --source ../ultralytics_yolo_test/videos/51_203_output20261106_095222.mp4 ../ultralytics_yolo_test/videos/51_205_output20261106_095222.mp4 --no-cupola
 ```
 
 兩個視窗的 person ID 都從 1 開始，因為每台攝影機有自己的 gallery。
