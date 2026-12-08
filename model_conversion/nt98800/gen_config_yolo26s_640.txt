@@ -1,0 +1,47 @@
+#######################################
+# yolo26s (Ultralytics, COCO 80 類) -> NT98800 (NPU1.0) gen_config
+# 模型輸入 1920x960 (W x H)，ONNX 用 end2end=False 匯出，輸出 output0 [1,84,37800]
+# 放置位置：<config-dir>/config/yolo26s_1920x960/npu10/gen_config.txt
+# 轉換：closeprefix/bin/compiler.V30 --config-dir <config-dir> --pattern-name yolo26s_1920x960 \
+#         --chip 800 --op-mode 6 --use-onnx --keep_output_name --openmp-en 20
+#######################################
+
+### [PATH]
+## 放 deploy_float.onnx（= yolo26s_1920x960.onnx）
+[path/model_dir] = /home/itrib30156/git_projects/nt98800_yolo/work/input/model/yolo26s_640_nvt_c20
+
+## 量化校正圖片（person_eval 資料集均勻抽 200 張）
+[path/ref_img_dir] = /home/itrib30156/git_projects/nt98800_yolo/work/input/data/calib/jpg
+[path/ref_list_path] = /home/itrib30156/git_projects/nt98800_yolo/work/input/data/calib20/ref_img_list.txt
+
+## 輸出根目錄（不加網路名稱）
+[path/out_dir] = /home/itrib30156/git_projects/nt98800_yolo/work/output
+
+### [REFERENCE DATA]
+[ref_data/num] = 20
+
+### [MULTISCALE]
+[multiscale/en] = 0
+
+### [PREPROCESS]
+## nvtnpu 送進模型的是 NV12，letterbox 已由插件做好
+# 0: FMT_YONLY  1: FMT_RGB  2: FMT_YUV420  3: FMT_FEAT  4: FMT_BGR
+[preproc/in/fmt] = 2
+[preproc/in/width] = 640
+[preproc/in/height] = 640
+[preproc/in/channel] = 2
+[preproc/in/batch] = 1
+
+## 0: 直接送 NUE2/IPU resize（輸入已是網路尺寸）
+[preproc/resize/mode] = 0
+[preproc/resize/width] = 640
+[preproc/resize/height] = 640
+
+## Ultralytics：不減 mean，只做 /255
+[preproc/meansub/en] = 0
+[preproc/normalize/en] = 1
+[preproc/normalize/scale] = 0.00392157
+
+## Ultralytics 用 RGB 通道順序
+# 2: RGB  3: BGR
+[preproc/out_fmt] = 2

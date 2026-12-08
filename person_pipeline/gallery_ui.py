@@ -93,7 +93,8 @@ def _tag(img, s, x, y_top, y_bot, col, above, fg=(0, 0, 0)):
 
 
 def render(frames, cam_ids, boxes, gid_of, mapping, stats, info, events, tz, ts, lay: Layout = LAYOUTS["landscape"],
-           panel_cache: dict | None = None, panel_key=None, panel: bool = True, box_type: str = "combined"):
+           panel_cache: dict | None = None, panel_key=None, panel: bool = True, box_type: str = "combined",
+           out: np.ndarray | None = None):
     """boxes: camera -> [(ids, xyxy)]; ids holds track_id / person_id and optionally conf (the YOLO score, drawn under
     the box; the ID goes above it). gid_of: (camera, unit_key) -> global_person_id, shown as G###; None = per_camera:
     the box shows the camera's own person_id (ID n, T<track> ? until the gallery names it). An entry whose ids has
@@ -105,10 +106,15 @@ def render(frames, cam_ids, boxes, gid_of, mapping, stats, info, events, tz, ts,
     panel False: only the camera column, no gallery table / assignments (per_camera has no shared gallery).
     panel_cache / panel_key: the gallery panel only changes when a batch comes back from the service, so a caller
     drawing every frame (main.py) passes a dict and e.g. the number of batches sent; the panel is then redrawn only
-    when the key changes (on the Genio board this halves the per-frame cost)."""
+    when the key changes (on the Genio board this halves the per-frame cost).
+    out: a canvas of the right size to draw into again (saves allocating ~3-6 MB every frame); None = a new one."""
     x0, py = lay.panel
     cw, ch = (lay.w, lay.h) if panel else ((x0, lay.h) if x0 > 0 else (lay.w, py))
-    canvas = np.full((ch, cw, 3), BG, np.uint8)
+    if out is not None and out.shape == (ch, cw, 3):
+        canvas = out
+        canvas[:] = BG
+    else:
+        canvas = np.full((ch, cw, 3), BG, np.uint8)
     s = lay.vid_w / frames[0].shape[1]
     # INTER_AREA is only worth its cost for large downscales (3840 -> 960); 1920 -> 1200 looks the same with LINEAR
     interp = cv2.INTER_AREA if s < 0.5 else cv2.INTER_LINEAR

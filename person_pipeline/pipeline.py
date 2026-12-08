@@ -58,7 +58,7 @@ class PersonPipeline:
         # nnstreamer (MediaTek Genio): YOLO runs on the NPU inside each camera's GStreamer graph, frames arrive with
         # their detections, so no detector is loaded here
         self.detector = None
-        if cfg.source.backend != "nnstreamer":
+        if cfg.source.backend not in ("nnstreamer", "nvtnpu"):
             self.detector = PersonDetector(cfg.detector)
             self.detector.warmup(batch=n)
         self.reid = ReIDExtractor(cfg.reid)
@@ -74,7 +74,21 @@ class PersonPipeline:
         # assignments are drawn next to them only with the gallery service (per_camera has no global IDs)
         self.layout = None
         self._ui_panel = use_service
-        if cfg.display.layout != "cameras":
+        from .display_sink import SINKS
+
+        if cfg.display.sink not in SINKS:
+            raise ValueError(f"display.sink {cfg.display.sink!r}: choose one of {SINKS}")
+        if cfg.display.show and cfg.display.sink != "opencv" and (cfg.display.layout == "cameras" or n != 2):
+            if n == 2:
+                print(f"[pipeline] display.sink {cfg.display.sink} shows one combined view: layout landscape")
+                cfg.display.layout = "landscape"
+            else:
+                print(f"[pipeline] display.sink {cfg.display.sink} needs two cameras; using opencv windows")
+                cfg.display.sink = "opencv"
+        self._sink = None  # display_sink.OpenCVSink / GstSink of the combined view (UI thread)
+        self._ui_show_s = 0.0  # time spent handing frames to the display
+        # nothing to show or record: skip the combined view (its drawing costs ~50-80 ms a frame on an edge CPU)
+        if cfg.display.layout != "cameras" and (cfg.display.show or cfg.display.save_path):
             from .gallery_ui import LAYOUTS
 
             if cfg.display.layout not in LAYOUTS:
@@ -193,13 +207,17 @@ class PersonPipeline:
                 if len(latest) < len(self.cameras):
                     continue  # wait until every camera has a frame
                 self._draw_gallery_ui(latest)
-                if self.cfg.display.show and cv2.waitKey(1) & 0xFF == ord("q"):
-                    self._running = False
+                self._poll_keys()
         finally:
             if self._ui_writer is not None:
                 self._ui_writer.close()
-            if self.cfg.display.show:
-                cv2.destroyAllWindows()
+            if self._sink is not None:
+                self._sink.close()
+
+    def _poll_keys(self) -> None:
+        """opencv window: q quits (the other sinks have no window to take keys; stop them with Ctrl+C)."""
+        if self._sink is not None and self._sink.keys and cv2.waitKey(1) & 0xFF == ord("q"):
+            self._running = False
 
     def _smooth_ui_loop(self) -> None:
         """display.smooth: redraw at the video's frame rate with every camera's newest decoded frame (also the ones
@@ -230,8 +248,7 @@ class PersonPipeline:
                     t = time.perf_counter()
                     self._draw_gallery_ui(view)
                     self._ui_draw_s += time.perf_counter() - t
-            if self.cfg.display.show and cv2.waitKey(1) & 0xFF == ord("q"):
-                self._running = False
+            self._poll_keys()
             next_t = max(next_t + period, time.monotonic() - period)  # never try to catch up more than one frame
             time.sleep(max(next_t - time.monotonic(), 0.0))
 
@@ -254,6 +271,7 @@ class PersonPipeline:
         first_frame = latest[self.cameras[0]][3]
         # fps = 1 / mean latency (decode -> result), throughput = frames actually finished per second (camera.py)
         perf = [f"fps {cam.fps:.1f}  throughput {cam.throughput:.1f}" for cam in self.cameras]
+        reuse = getattr(self, "_ui_canvas", None)
         if self._ui_panel:
             st = self.service.ui_state()
             gid_of = {(cid, tid): g for (cid, tid), g in st["gid"].items()}
@@ -262,10 +280,12 @@ class PersonPipeline:
                     "frame": first_frame, "perf": perf}
             canvas = render(frames, cam_ids, boxes, gid_of, st["mapping"], st["stats"], info, st["events"], self.tz,
                             ts, self.layout, self._panel_cache, st["sent"],  # panel redrawn only after a new batch
-                            box_type=self.cfg.display.box_type)
+                            box_type=self.cfg.display.box_type, out=reuse)
         else:
             canvas = render(frames, cam_ids, boxes, None, [], {}, {"frame": first_frame, "perf": perf}, [], self.tz, ts,
-                            self.layout, panel=False, box_type=self.cfg.display.box_type)
+                            self.layout, panel=False, box_type=self.cfg.display.box_type, out=reuse)
+        # the display sinks copy the canvas, so it can be drawn into again next time; the recorder queues it
+        self._ui_canvas = None if self.cfg.display.save_path else canvas
         if self.cfg.display.save_path:
             if self._ui_writer is None:
                 p = Path(self.cfg.display.save_path)
@@ -275,24 +295,27 @@ class PersonPipeline:
                 h, w = canvas.shape[:2]
                 self._ui_writer = VideoRecorder(path, fps, (w, h), "gallery-ui")
             self._ui_writer.write(canvas)
-        if self.cfg.display.show:
-            cv2.imshow(self.UI_WINDOW, canvas)
+        if self._sink is not None:
+            t = time.perf_counter()
+            self._sink.show(canvas)
+            self._ui_show_s += time.perf_counter() - t
         self._ui_draws += 1
 
     def _open_ui_window(self) -> None:
-        cv2.namedWindow(self.UI_WINDOW, cv2.WINDOW_NORMAL)
+        from .display_sink import make_sink
+
         lay = self.layout
-        if lay.h > lay.w:  # portrait: made for the 1200x1920 panel, fill it
-            cv2.setWindowProperty(self.UI_WINDOW, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
-        else:  # landscape, as simulate.py: 3/4 of the canvas (per_camera: only the camera column)
-            w = lay.w if self._ui_panel else lay.panel[0]
-            cv2.resizeWindow(self.UI_WINDOW, w * 3 // 4, lay.h * 3 // 4)
+        # portrait: made for the 1200x1920 panel, fill it; landscape, as simulate.py: 3/4 of the canvas
+        # (per_camera: only the camera column). kmssink / wayland are always full screen.
+        w = lay.w if self._ui_panel else lay.panel[0]
+        self._sink = make_sink(self.cfg.display.sink, self.UI_WINDOW, fullscreen=lay.h > lay.w,
+                               size=(w * 3 // 4, lay.h * 3 // 4))
 
     def run(self) -> None:
         for cam in self.cameras:
             cam.start()
         last_report = time.monotonic()
-        last_draws, last_draw_s = 0, 0.0
+        last_draws, last_draw_s, last_show_s = 0, 0.0, 0.0
         self._running = True
         if self.layout is not None:
             self._ui_thread = threading.Thread(target=self._ui_loop, name="gallery-ui", daemon=True)
@@ -328,11 +351,14 @@ class PersonPipeline:
                     if self.service is not None:
                         print(self.service.stats_line())
                     if self._ui_thread is not None:
-                        draws, draw_s = self._ui_draws, self._ui_draw_s
-                        ms = (draw_s - last_draw_s) / max(draws - last_draws, 1) * 1000
+                        draws, draw_s, show_s = self._ui_draws, self._ui_draw_s, self._ui_show_s
+                        k = max(draws - last_draws, 1)
+                        ms = (draw_s - last_draw_s) / k * 1000
+                        show_ms = (show_s - last_show_s) / k * 1000
                         print(f"[stats ui] {(draws - last_draws) / (now - last_report):.1f} fps drawn"
-                              f"{f', draw {ms:.0f}ms (smooth)' if self.cfg.display.smooth else ''}")
-                        last_draws, last_draw_s = draws, draw_s
+                              f"{f', draw {ms:.0f}ms (smooth)' if self.cfg.display.smooth else ''}"
+                              f", of which show {show_ms:.0f}ms [{self.cfg.display.sink}]")
+                        last_draws, last_draw_s, last_show_s = draws, draw_s, show_s
                     last_report = now
         finally:
             if self.service is not None:

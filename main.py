@@ -7,6 +7,7 @@
     python main.py --source a.mp4 b.mp4 --gallery shared   # same person, same ID on every camera: global IDs from
                                                            # the gallery service (gallery.service_url, port 8765)
     python main.py --source a.mp4 b.mp4 --gallery shared --gallery-service none   # in-process shared gallery
+    python main.py --source a.mp4 b.mp4 --sink kmssink    # NT98800: full screen straight to HDMI (Ctrl+C stops)
 """
 
 from __future__ import annotations
@@ -41,6 +42,13 @@ def parse_args():
     )
     p.add_argument("--no-cupola", action="store_true", help="do not push boxes to Cupola")
     p.add_argument(
+        "--sink",
+        choices=["opencv", "kmssink", "wayland"],
+        help="override display.sink: opencv = cv2.imshow window (q quits); kmssink = full screen straight to HDMI "
+        "(NT98800; stops the weston desktop while running, restarts it after); wayland = full-screen waylandsink on "
+        "the weston desktop. kmssink / wayland: stop with Ctrl+C",
+    )
+    p.add_argument(
         "--layout",
         choices=["cameras", "portrait", "landscape"],
         help="override display.layout: cameras = one window per camera; portrait (1200x1920, Genio 720 panel) / "
@@ -74,7 +82,10 @@ def main():
         cfg.source.backend = args.backend
     if args.no_show:
         cfg.display.show = False
-    if cfg.display.show and sys.platform.startswith("linux") and not (
+    if args.sink:
+        cfg.display.sink = args.sink
+    # kmssink / wayland find the screen themselves; only the opencv window needs DISPLAY / WAYLAND_DISPLAY
+    if cfg.display.show and cfg.display.sink == "opencv" and sys.platform.startswith("linux") and not (
         os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
     ):
         print("[main] no DISPLAY / WAYLAND_DISPLAY (e.g. over ssh): running without a window")

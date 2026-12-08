@@ -1,0 +1,95 @@
+# Novatek NT98800 (Ubuntu 24.04 aarch64 + Novatek BSP / SDK GStreamer 1.24.10) configuration.
+# Same pipeline as the Genio 720 one (config.yaml): per camera one GStreamer graph decodes on the hardware decoder
+# (v4l2h264dec + v4l2convert -> NV12 1920x960), YOLO26s 1920x960 runs on the NT98800 NPU (person_pipeline/nt98800.py,
+# libnvtnpu.so); tracking (NumPy ByteTrack), Re-ID (onnxruntime) and the gallery are the same Python code.
+# Run with run_nt98800.sh (it sets the SDK GStreamer environment). Relative paths: against this file's folder.
+
+cameras:
+  - name: cam1
+    url: rtsp://192.168.51.135:8554/rtmp_203
+    cupola_camera_url: rtmp_203
+    camera_id: "51_203"
+  - name: cam2
+    url: rtsp://192.168.51.135:8554/rtmp_205
+    cupola_camera_url: rtmp_205
+    camera_id: "51_205"
+
+source:
+  backend: nvtnpu          # GStreamer HW decode + YOLO26 .bin on the NT98800 NPU (nt98800.py)
+  transport: tcp
+  reconnect_delay_s: 2.0
+  # Working resolution = the model input: the decoder's scaler outputs NV12 1920x960, which goes to the NPU as is and
+  # is converted to BGR once for Re-ID crops / drawing. H.264 only (rtsp:// or .mp4 / .ts files); the cameras' 4K
+  # MPEG-4 recordings must be transcoded first (the NT98800 VPU has no MPEG-4 Part 2 at 3840x1920).
+  gst_size: [1920, 960]
+
+detector:
+  # yolo26s 1920x960, INT8, 100 Genio calibration frames, box output cut before the decode (l,t,r,b) and decoded on
+  # the CPU in float. Vs GT (6 clips, every 5th frame): AP50 0.914 / AP50:95 0.704 (NMS 0.7), 0.901 / 0.679 with
+  # iou 0.45 + contain 0.7 below. NPU ~14 ms a frame.
+  weights: /mnt/mtd/yolo26s_1920x960_ltrb_genio100.bin
+  imgsz: [1920, 960]
+  box: auto                # ltrb from the file name
+  conf: 0.5                # INT8 scores run ~0.05 below float (as on Genio)
+  iou: 0.45
+  contain: 0.7             # drop a box > 70% inside a higher-scored one (INT8 duplicate boxes)
+
+tracker:
+  tracker_type: bytetrack
+  track_high_thresh: 0.4
+  track_low_thresh: 0.1
+  new_track_thresh: 0.5
+  match_thresh: 0.8
+  track_buffer: 30
+  gmc_method: none
+
+reid:
+  # resnet50_market1501_aicity156.onnx compiled for the NPU (INT8, 100 GT person crops, mean / std in the NPU
+  # preprocess): 1.5 ms a crop vs ~130 ms with onnxruntime on the CPU; cosine to the float embedding 0.99.
+  # CPU fallback: model: /mnt/mtd/resnet50_market1501_aicity156.onnx
+  model: /mnt/mtd/reid_resnet50.bin
+  providers:
+    - CPUExecutionProvider
+  input_size: [128, 256]
+  mean: [0.485, 0.456, 0.406]
+  std: [0.226, 0.226, 0.226]
+  min_box_height: 24
+  min_conf: 0.5
+  max_overlap_iou: 0.3
+  update_interval: 5
+
+gallery:
+  mode: per_camera
+  max_embeddings_per_person: 20
+  match_threshold: 0.65
+  cross_camera_threshold: 0.80
+  match_metric: max
+  track_timeout_s: 5.0
+  identity_ttl_s: 600.0
+  service_url: http://192.168.51.135:8765
+  service_reset: true
+
+display:
+  show: true
+  window_size: [1440, 720]
+  draw_detections: true
+  save_path: ""
+  layout: landscape        # NT98800 drives an HDMI 1920x1080 monitor (Genio: portrait 1200x1920 panel)
+  box_type: combined
+  smooth: true
+  # opencv: OpenCV window on the weston desktop (via Xwayland) | kmssink: full screen straight to HDMI (weston is
+  # stopped while it runs and restarted after) | wayland: full-screen waylandsink on weston. Override: --sink
+  sink: opencv
+
+cupola:
+  enabled: true
+  server: http://192.168.51.135:3000/
+  resolution: auto
+  send_interval_s: 0.067
+  box_ttl_ms: 1000
+
+record:
+  timezone: Asia/Taipei
+
+logging:
+  stats_interval_s: 5.0

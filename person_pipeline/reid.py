@@ -13,7 +13,43 @@ import onnxruntime as ort
 from .config import ReIDConfig
 
 
-class ReIDExtractor:
+class NpuReIDExtractor:
+    """Novatek NT98800: the Re-ID model compiled to a .bin (RGB uint8 input; mean / std applied in the NPU)."""
+
+    def __init__(self, cfg: ReIDConfig):
+        from .nt98800 import NpuModel
+
+        self.cfg = cfg
+        self.width, self.height = cfg.input_size
+        self.model = NpuModel(cfg.model)
+        if self.model.input_size != self.width * self.height * 3:
+            raise ValueError(f"{cfg.model}: input of {self.model.input_size} bytes, expected "
+                             f"{self.width}x{self.height}x3 RGB")
+        self.dim = self.model.out_shapes[0][0] * self.model.out_shapes[0][1]
+        print(f"[reid] {cfg.model} on the NT98800 NPU, {self.dim}-d")
+
+    def extract(self, image: np.ndarray, boxes: np.ndarray) -> np.ndarray:
+        if len(boxes) == 0:
+            return np.zeros((0, self.dim), np.float32)
+        h, w = image.shape[:2]
+        feats = []
+        for x1, y1, x2, y2 in boxes:
+            x1, y1, x2, y2 = max(int(x1), 0), max(int(y1), 0), min(int(x2), w), min(int(y2), h)
+            crop = cv2.resize(image[y1:y2, x1:x2], (self.width, self.height), interpolation=cv2.INTER_LINEAR)
+            # planar RGB (C, H, W)
+            feats.append(self.model.run(crop[:, :, ::-1].transpose(2, 0, 1))[0].reshape(-1))
+        feats = np.stack(feats).astype(np.float32)
+        return feats / (np.linalg.norm(feats, axis=1, keepdims=True) + 1e-9)
+
+
+def ReIDExtractor(cfg: ReIDConfig):
+    """ONNX Runtime extractor, or the NT98800 NPU one for a compiled .bin model."""
+    if str(cfg.model).endswith(".bin"):
+        return NpuReIDExtractor(cfg)
+    return OrtReIDExtractor(cfg)
+
+
+class OrtReIDExtractor:
     def __init__(self, cfg: ReIDConfig):
         self.cfg = cfg
         available = ort.get_available_providers()

@@ -284,9 +284,13 @@ def create_frame_source(cfg: SourceConfig, detector_cfg=None) -> FrameSource:
         from .genio import NnstreamerSource
 
         return NnstreamerSource(cfg, detector_cfg)
+    if cfg.backend == "nvtnpu":
+        from .nt98800 import NvtNpuSource
+
+        return NvtNpuSource(cfg, detector_cfg)
     try:
         return _BACKENDS[cfg.backend](cfg)
     except KeyError:
         raise ValueError(
-            f"unknown source.backend {cfg.backend!r}, choose from {list(_BACKENDS) + ['nnstreamer']}"
+            f"unknown source.backend {cfg.backend!r}, choose from {list(_BACKENDS) + ['nnstreamer', 'nvtnpu']}"
         ) from None

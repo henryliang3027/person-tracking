@@ -52,6 +52,10 @@ class DetectorConfig:
     # nnstreamer: input tensor type of the .dla. float32 = pixels / 255 (fp32 .dla) | uint8 = raw pixels (INT8 .dla
     # compiled with a uint8 input, scale 1/255)
     input_dtype: str = "float32"
+    # nvtnpu (Novatek NT98800): also drop a box that lies more than `contain` inside a higher-scored one (0 = off);
+    # box = ltrb (raw l,t,r,b output decoded on the CPU) | decoded | auto (ltrb if the file name contains "ltrb")
+    contain: float = 0.0
+    box: str = "auto"
     device: Any = 0
     half: bool = True
 
@@ -112,6 +116,10 @@ class DisplayConfig:
     # (boxes trail by the processing latency), instead of only the processed frames (choppy when processing is slower
     # than the stream). Needs a source that hands out every frame: source.backend nnstreamer (Genio); others ignore it
     smooth: bool = True
+    # where the view goes: opencv = cv2.imshow window | kmssink = full screen straight to HDMI (NT98800; the weston
+    # desktop is stopped meanwhile and restarted after) | wayland = full-screen waylandsink on the weston desktop.
+    # kmssink / wayland show the combined view (portrait / landscape layout) of two cameras; see display_sink.py
+    sink: str = "opencv"
 
 
 @dataclass

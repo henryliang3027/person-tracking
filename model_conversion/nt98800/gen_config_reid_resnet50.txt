@@ -1,0 +1,36 @@
+#######################################
+# Re-ID ResNet50 (resnet50_market1501_aicity156.onnx, batch fixed to 1) -> NT98800 gen_config
+# input 1x3x256x128 RGB, (x/255 - mean) / 0.226 done in the NPU preprocess; output fc_pred [1,256]
+# convert: bash convert.sh reid_resnet50 reid_b1.onnx gen_config_reid_resnet50.txt
+#######################################
+[path/model_dir] = /home/itrib30156/git_projects/nt98800_yolo/work/input/model/reid_resnet50
+[path/mean_path] = /home/itrib30156/git_projects/nt98800_yolo/work/input/model/reid_resnet50/mean_data.txt
+[path/ref_img_dir] = /home/itrib30156/git_projects/nt98800_yolo/work/input/data/calib_reid100/jpg
+[path/ref_list_path] = /home/itrib30156/git_projects/nt98800_yolo/work/input/data/calib_reid100/ref_img_list.txt
+[path/out_dir] = /home/itrib30156/git_projects/nt98800_yolo/work/output
+
+[ref_data/num] = 100
+[multiscale/en] = 0
+
+# 1: FMT_RGB (crops are converted BGR -> RGB on the CPU)
+[preproc/in/fmt] = 1
+[preproc/in/width] = 128
+[preproc/in/height] = 256
+[preproc/in/channel] = 3
+[preproc/in/batch] = 1
+
+[preproc/resize/mode] = 0
+[preproc/resize/width] = 128
+[preproc/resize/height] = 256
+
+## (x - mean*255) * 1/(0.226*255); mean in R, G, B order
+[preproc/meansub/en] = 1
+[preproc/meansub/mode] = 0
+[preproc/meansub/fmt] = 0
+[preproc/meansub/fmt_type] = 1
+[preproc/normalize/en] = 1
+[preproc/normalize/scale] = 0.01735207
+
+# 2: RGB
+[preproc/out_fmt] = 2
+[postproc/en] = 0
