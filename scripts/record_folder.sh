@@ -2,10 +2,10 @@
 # Run record.py on every camera pair in one folder: each <cam1>_<date>_<start>_<end>.mp4 is paired with the
 # <cam2>_ video of the same time window, and the output goes to <folder>/<id-type>/<date>_<start>_<end>/.
 #
-#   ./record_folder.sh /run/media/ubuntu/TRANS32_2/At_Least_1_Minute/Easy both
-#   ./record_folder.sh <folder> [id-type: pid|tid|both, default both] [extra record.py args, e.g. --show]
+#   scripts/record_folder.sh /run/media/ubuntu/TRANS32_2/At_Least_1_Minute/Easy both
+#   scripts/record_folder.sh <folder> [id-type: pid|tid|both, default both] [extra record.py args, e.g. --show]
 #
-# Env: CAM1 (default 51_203), CAM2 (default 51_205), PYTHON (default ../pvenv/bin/python).
+# Env: CAM1 (default 51_203), CAM2 (default 51_205), PYTHON (default: python3 on PATH, e.g. an activated venv).
 # Pairs whose tracklets.jsonl already exists are skipped; pass --overwrite to redo them.
 set -uo pipefail
 
@@ -14,8 +14,8 @@ TYPE=${2:-both}
 shift $(( $# >= 2 ? 2 : 1 ))
 CAM1=${CAM1:-51_203}
 CAM2=${CAM2:-51_205}
-HERE=$(cd "$(dirname "$0")" && pwd)
-PYTHON=${PYTHON:-$HERE/../pvenv/bin/python}
+HERE=$(cd "$(dirname "$0")/.." && pwd)   # repo root (record.py)
+PYTHON=${PYTHON:-python3}
 OVERWRITE=0
 for a in "$@"; do [[ $a == --overwrite ]] && OVERWRITE=1; done
 

@@ -5,8 +5,9 @@ import time
 
 import numpy as np
 
-sys.path.insert(0, "/py/integrate")
-from person_pipeline.genio import decode_person, REG_MAX, NUM_CLASSES, STRIDES  # noqa: E402
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # repo root
+from person_pipeline.backends.genio import decode_person, REG_MAX, NUM_CLASSES, STRIDES  # noqa: E402
 from person_pipeline.capture import gst_parse_launch  # noqa: E402
 
 video, model, iw, ih, src_w, src_h, out, dtype = sys.argv[1], sys.argv[2], *map(int, sys.argv[3:7]), sys.argv[7], sys.argv[8]

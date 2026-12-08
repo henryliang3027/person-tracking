@@ -11,7 +11,7 @@ import gi  # noqa: E402
 gi.require_version("Gst", "1.0")
 from gi.repository import Gst  # noqa: E402
 
-from person_pipeline.nt98800 import gst_mapped  # noqa: E402
+from person_pipeline.backends.nt98800 import gst_mapped  # noqa: E402
 
 Gst.init(None)
 v = sys.argv[1]

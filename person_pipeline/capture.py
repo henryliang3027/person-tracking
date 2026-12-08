@@ -281,11 +281,11 @@ def create_frame_source(cfg: SourceConfig, detector_cfg=None) -> FrameSource:
     """Factory: pick the backend named in config. `nnstreamer` (MediaTek Genio) also runs YOLO inside the
     GStreamer graph, so it needs the detector config and its packets carry the detections."""
     if cfg.backend == "nnstreamer":
-        from .genio import NnstreamerSource
+        from .backends.genio import NnstreamerSource
 
         return NnstreamerSource(cfg, detector_cfg)
     if cfg.backend == "nvtnpu":
-        from .nt98800 import NvtNpuSource
+        from .backends.nt98800 import NvtNpuSource
 
         return NvtNpuSource(cfg, detector_cfg)
     try:

@@ -1,7 +1,8 @@
 """Genio: fps of a YOLO .dla with the pipeline's preprocessing (1920x960 RGB in), on synthetic frames."""
 import sys, time
-sys.path.insert(0, "/py/integrate")
-from person_pipeline.genio import REG_MAX, NUM_CLASSES, STRIDES
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # repo root
+from person_pipeline.backends.genio import REG_MAX, NUM_CLASSES, STRIDES
 import gi
 gi.require_version("Gst", "1.0")
 from gi.repository import Gst

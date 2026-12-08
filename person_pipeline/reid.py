@@ -17,7 +17,7 @@ class NpuReIDExtractor:
     """Novatek NT98800: the Re-ID model compiled to a .bin (RGB uint8 input; mean / std applied in the NPU)."""
 
     def __init__(self, cfg: ReIDConfig):
-        from .nt98800 import NpuModel
+        from .backends.nt98800 import NpuModel
 
         self.cfg = cfg
         self.width, self.height = cfg.input_size

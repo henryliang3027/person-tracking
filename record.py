@@ -33,6 +33,7 @@ import cv2
 import numpy as np
 
 from person_pipeline import CameraStream, PersonDetector, ReIDExtractor, load_config
+from person_pipeline.config import default_config_path
 from person_pipeline.gallery import make_galleries
 from person_pipeline.track_update_contract import VIDEO_NAME as NAME
 from person_pipeline.track_updates import ID_KEY, TickClock, TrackUpdateWriter, check_batch, iso_time, records_of
@@ -42,7 +43,7 @@ from person_pipeline.types import FramePacket
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("videos", nargs="*", help="one video file per camera, all covering the same time window")
-    p.add_argument("--config", default=str(Path(__file__).with_name("config.yaml")))
+    p.add_argument("--config", default=default_config_path())
     p.add_argument("--camera-ids", nargs="+", help="camera_id per video (default: from the file names)")
     p.add_argument("--start", help="local start time of every video, YYYY-MM-DD HH:MM:SS (default: from the names)")
     p.add_argument("--id-type", choices=["pid", "tid", "both"], default="pid",
@@ -160,7 +161,7 @@ def main() -> int:
     clock = TickClock(period)
 
     tag = f"{names[0]['date']}_{names[0]['start']}_{names[0]['end']}" if names[0] else paths[0].stem
-    out_dir = Path(args.out or Path(__file__).resolve().parent.parent / "results" / "track_updates" / tag).resolve()
+    out_dir = Path(args.out or Path(__file__).resolve().parent / "results" / "track_updates" / tag).resolve()
     out_path = out_dir / "tracklets.jsonl"
     if out_path.exists() and not args.overwrite:
         raise SystemExit(f"{out_path} exists; pick another --out or pass --overwrite")

@@ -1,6 +1,6 @@
 """Run the person detection -> tracking -> Re-ID -> gallery pipeline.
 
-    python main.py                                      # every camera in config.yaml
+    python main.py                                      # every camera in the config (configs/amd.yaml)
     python main.py --source ../videos/test1.mp4         # one camera, offline test on a file
     python main.py --source ../videos/a.mp4 ../videos/b.mp4   # two cameras (also accepts a.mp4,b.mp4)
     python main.py --no-show --save out.mp4             # headless, record out_cam1.mp4, out_cam2.mp4
@@ -20,11 +20,13 @@ from dataclasses import replace
 from pathlib import Path
 
 from person_pipeline import CameraConfig, PersonPipeline, load_config
+from person_pipeline.config import default_config_path
 
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", default=str(Path(__file__).with_name("config.yaml")), help="config file")
+    p.add_argument("--config", default=default_config_path(),
+                   help="config file (default: ./config.yaml if present, else configs/amd.yaml)")
     p.add_argument(
         "--source",
         nargs="+",

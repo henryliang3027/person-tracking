@@ -26,9 +26,9 @@ from collections import OrderedDict
 import cv2
 import numpy as np
 
-from .capture import GStreamerSource, gate_until_keyframe, gst_parse_launch
-from .config import DetectorConfig, SourceConfig
-from .types import Detections, FramePacket
+from ..capture import GStreamerSource, gate_until_keyframe, gst_parse_launch
+from ..config import DetectorConfig, SourceConfig
+from ..types import Detections, FramePacket
 
 REG_MAX = 16
 NUM_CLASSES = 80

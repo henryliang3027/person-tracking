@@ -25,7 +25,7 @@ source:                    # decoding options shared by every camera
   gst_decode: rtph264depay ! h264parse ! avdec_h264
 
 detector:
-  weights: ../yolo26m.pt
+  weights: ../models/yolo26m.pt
   imgsz: 1920              # 3840x1920 panorama: people are small, 640 misses many of the
   conf: 0.55                # keep low-score boxes; TrackTrack uses them to keep tracks alive through occlusion
   device: 0                # GPU index, or cpu
@@ -41,7 +41,7 @@ tracker:                   # parameters override ultralytics/cfg/trackers/<track
   gmc_method: none         # camera-motion compensation; fixed camera -> none saves several ms per 4K frame
 
 reid:
-  model: ../resnet50_market1501_aicity156.onnx
+  model: ../models/resnet50_market1501_aicity156.onnx
   providers: [CPUExecutionProvider]   # onnxruntime execution providers, tried in order
   input_size: [128, 256]   # width, height
   mean: [0.485, 0.456, 0.406]

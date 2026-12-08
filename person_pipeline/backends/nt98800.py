@@ -10,7 +10,7 @@ post-process is fixed to a 640x640 input and decodes boxes inside the INT8 NPU (
       tee. ! queue leaky ! appsink disp_sink   -> every decoded frame (NV12, converted only when the UI draws it)
 
 The NPU model takes NV12 directly (compiled with YUV420 input, normalisation inside), so no colour conversion is
-needed for detection. libnvtnpu.so (yolo_npu_app/nvt_npu_lib.c) serialises NPU calls, so the cameras share one model.
+needed for detection. libnvtnpu.so (native/nt98800/nvt_npu_lib.c) serialises NPU calls, so the cameras share one model.
 """
 
 from __future__ import annotations
@@ -26,9 +26,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .capture import KEYFRAME_GATE, GStreamerSource, gate_until_keyframe, gst_parse_launch
-from .config import DetectorConfig, SourceConfig
-from .types import Detections, FramePacket
+from ..capture import KEYFRAME_GATE, GStreamerSource, gate_until_keyframe, gst_parse_launch
+from ..config import DetectorConfig, SourceConfig
+from ..types import Detections, FramePacket
 
 class _GstMapInfo(ctypes.Structure):
     _fields_ = [("memory", ctypes.c_void_p), ("flags", ctypes.c_int), ("data", ctypes.c_void_p),
@@ -65,7 +65,7 @@ def gst_mapped(buf):
 
 PERSON_CLASS_ID = 0
 MAX_DET = 300
-LIB_PATH = os.environ.get("NVTNPU_LIB", str(Path(__file__).with_name("libnvtnpu.so")))
+LIB_PATH = os.environ.get("NVTNPU_LIB", str(Path(__file__).resolve().parents[2] / "native" / "nt98800" / "libnvtnpu.so"))
 
 _lib = None
 _models: dict = {}  # model path -> NpuYolo26 (shared by every camera)

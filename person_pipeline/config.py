@@ -18,6 +18,16 @@ except ImportError:  # edge board without torch / ultralytics: plain PyYAML
                 return _yaml.safe_load(f)
 
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def default_config_path() -> str:
+    """config.yaml in the repo root if this machine has one (not tracked by git: a local copy / override;
+    scripts/deploy_genio.sh puts the Genio one there), else configs/amd.yaml."""
+    local = REPO_ROOT / "config.yaml"
+    return str(local if local.is_file() else REPO_ROOT / "configs" / "amd.yaml")
+
+
 @dataclass
 class CameraConfig:
     name: str  # used in window titles, log lines and per-camera recording file names

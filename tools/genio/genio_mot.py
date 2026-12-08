@@ -19,21 +19,23 @@ import argparse
 import threading
 import time
 from dataclasses import replace
+import sys
 from pathlib import Path
 
 import numpy as np
 
-from person_pipeline.camera import CameraStream
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # repo root
+from person_pipeline.camera import CameraStream  # noqa: E402
 from person_pipeline.capture import gst_parse_launch
 from person_pipeline.config import CameraConfig, load_config
-from person_pipeline.genio import HEADS, MODEL_INPUT, NUM_CLASSES, REG_MAX, decode_person
+from person_pipeline.backends.genio import HEADS, MODEL_INPUT, NUM_CLASSES, REG_MAX, decode_person
 from person_pipeline.reid import ReIDExtractor
 from person_pipeline.types import FramePacket
 
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", default=str(Path(__file__).with_name("config.yaml")))
+    p.add_argument("--config", default=str(Path(__file__).resolve().parents[2] / "config.yaml"))
     p.add_argument("--source", required=True, help="video file")
     p.add_argument("--out-dir", default=".", help="folder for the two MOT files")
     return p.parse_args()

@@ -8,7 +8,7 @@ The cleanest split is: **you own the pipeline, your colleague owns the gallery a
 
 ### 1. Agree on the interface first
 
-The gallery is already isolated ([gallery.py](person_pipeline/gallery.py)). It only sees this per frame:
+The gallery is already isolated ([gallery.py](../person_pipeline/gallery.py)). It only sees this per frame:
 
 - **Input:** visible track IDs, new embeddings, boxes, timestamp
 - **Output:** track ID → person ID

@@ -28,13 +28,16 @@ import json
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
+import sys
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import cv2
 import numpy as np
 
-from person_pipeline import load_config
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root
+from person_pipeline import load_config  # noqa: E402
+from person_pipeline.config import default_config_path  # noqa: E402
 from person_pipeline.track_update_contract import VIDEO_NAME, TickClock, iso_time, validate_batch
 
 FONT = cv2.FONT_HERSHEY_SIMPLEX
@@ -80,8 +83,8 @@ def main() -> int:
     ap.add_argument("updates", help="tracklets.jsonl from record.py")
     ap.add_argument("--videos", nargs="+", help="one video per camera (default: summary.json next to the file)")
     ap.add_argument("--camera-ids", nargs="+", help="camera_id per video (default: summary.json / the video names)")
-    ap.add_argument("--config", default=str(Path(__file__).with_name("config.yaml")))
-    ap.add_argument("--out", default=str(Path(__file__).resolve().parent.parent / "results" / "visualize_track_updates"))
+    ap.add_argument("--config", default=default_config_path())
+    ap.add_argument("--out", default=str(Path(__file__).resolve().parents[1] / "results" / "visualize_track_updates"))
     ap.add_argument("--scale", type=float, default=0.25, help="size of each camera relative to 3840x1920")
     ap.add_argument("--show", action="store_true", help="also show a window (q quit, space pause)")
     ap.add_argument("--no-save", action="store_true", help="do not write the output video")

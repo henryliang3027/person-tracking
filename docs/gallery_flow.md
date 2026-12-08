@@ -2,7 +2,7 @@
 
 以「相簿」來比喻：gallery 是一本相簿，每個人（person）一頁，每頁最多 20 張照片（Re-ID 特徵）。
 
-程式碼位置：[gallery.py](person_pipeline/gallery.py)、[camera.py](person_pipeline/camera.py) 的 `_select_for_reid()`。參數在 [config.yaml](config.yaml) 的 `reid` 和 `gallery` 段落。
+程式碼位置：[gallery.py](../person_pipeline/gallery.py)、[camera.py](../person_pipeline/camera.py) 的 `_select_for_reid()`。參數在 [config.yaml](../configs/amd.yaml) 的 `reid` 和 `gallery` 段落。
 
 > 圖是用 Mermaid 畫的。GitHub 會直接顯示；在 VS Code 預覽（Ctrl+Shift+V）要先安裝擴充套件「Markdown Preview Mermaid Support」。
 
