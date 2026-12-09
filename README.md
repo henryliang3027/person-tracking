@@ -366,14 +366,14 @@ cd ~/Documents/Github/person-tracking
 每隔 `logging.stats_interval_s` 秒，每台攝影機各印一行統計：
 
 ```
-[stats cam1] 15.6 fps | detect 19.1ms track 0.8ms reid 14.8ms gallery 0.0ms | latency 49ms | dropped 7 frames | people 8
+[stats cam1] fps 15.6 | latency 49ms | detect 19.1ms track 0.8ms reid 14.8ms gallery 0.0ms | dropped 7 frames | people 8
 ```
 
 | 欄位 | 意義 |
 |---|---|
-| `fps` | 每秒實際處理的畫格數 |
+| `fps` | 這 5 秒內每秒實際完成（偵測 + 追蹤 + Re-ID + gallery 都做完）的畫格數 |
 | `detect` / `track` / `reid` / `gallery` | 各階段平均耗時。`detect` 是整個 batch（所有攝影機）一次推論的時間 |
-| `latency` | 從畫格解碼完成到結果產生的時間（不含網路傳輸和攝影機編碼） |
+| `latency` | 一張畫格從開始處理到結果產生的平均時間（不含網路傳輸和攝影機編碼）。處理是重疊進行的（追蹤第 N 張時第 N+1 張已在偵測），所以 fps 可以大於 1000 ÷ latency |
 | `dropped` | 為了維持即時而跳過的畫格數 |
 | `people` | Gallery 中目前記得的人數 |
 

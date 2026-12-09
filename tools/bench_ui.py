@@ -44,7 +44,7 @@ for cid in ("51_203", "51_205"):
     boxes[cid] = b
 ts = [datetime.now(timezone.utc)] * 2
 lay = LAYOUTS["landscape"]
-info = {"frame": 123, "perf": ["fps 14.0  throughput 22.0"] * 2}
+info = {"frame": 123, "perf": ["fps 25.3  latency 51 ms"] * 2}
 for bt in ("combined", "separated"):
     ms = t(lambda: render(bgr, ["51_203", "51_205"], boxes, None, [], {}, info, [], timezone.utc, ts, lay, panel=False,
                           box_type=bt))

@@ -65,14 +65,15 @@ class CameraStream:
         self._last_embedded: dict[int, int] = {}  # track id -> processed-frame index of its last embedding
         self._frame_idx = 0
         # stats
-        self._done_times = deque(maxlen=31)  # completion times of the last 30 frames, for throughput
-        self._latencies = deque(maxlen=30)  # latency of the last 30 frames (s), for fps
+        self._done_times = deque(maxlen=31)  # completion times of the last 30 frames, for fps
+        self._latencies = deque(maxlen=30)  # latency of the last 30 frames (s), for latency_ms
         self._stats = defaultdict(float)
         self._n_stats = 0
         self._last_frame_id = None
         self._dropped = 0
-        self.fps = 0.0  # 1 / mean latency of the last 30 frames (decode -> result ready)
-        self.throughput = 0.0  # frames actually finished per second (lower than fps when frames are dropped)
+        self.fps = 0.0  # frames actually finished per second (last 30 frames)
+        self.latency_ms = 0.0  # mean time from taking a frame to its result being ready (last 30 frames)
+        self._stats_since = time.monotonic()  # start of the current stats interval
 
     # ---- lifecycle ----
     def start(self) -> None:
@@ -187,10 +188,9 @@ class CameraStream:
         latency_ms = (now - result.packet.timestamp) * 1000  # decode -> result ready
         self._done_times.append(now)
         span = self._done_times[-1] - self._done_times[0]
-        self.throughput = (len(self._done_times) - 1) / span if span > 0 else 0.0
+        self.fps = (len(self._done_times) - 1) / span if span > 0 else 0.0
         self._latencies.append(now - result.packet.timestamp)
-        mean_latency = sum(self._latencies) / len(self._latencies)
-        self.fps = 1.0 / mean_latency if mean_latency > 0 else 0.0
+        self.latency_ms = sum(self._latencies) / len(self._latencies) * 1000
         for k, v in result.timings_ms.items():
             self._stats[k] += v
         self._stats["latency"] += latency_ms
@@ -199,8 +199,7 @@ class CameraStream:
         disp = self.cfg.display
         if disp.show or self.save_path:
             status = (
-                f"{self.name}  frame {result.packet.frame_id}  fps {self.fps:.1f}  throughput {self.throughput:.1f}  "
-                f"{latency_ms:.0f} ms  "
+                f"{self.name}  frame {result.packet.frame_id}  fps {self.fps:.1f}  latency {latency_ms:.0f} ms  "
                 f"people {self.count_people()}"
             )
             vis = self.visualizer.draw(result, status)
@@ -213,16 +212,19 @@ class CameraStream:
                 cv2.imshow(self.window, vis)
 
     def stats_line(self) -> str | None:
-        """Averages since the last call, then reset. None if no frame was processed."""
+        """Averages since the last call, then reset. None if no frame was processed.
+        fps = frames finished per second in this interval; latency = mean time from taking a frame to its result."""
         n = self._n_stats
+        now = time.monotonic()
         if not n:
             return None
         avg = " ".join(f"{k} {self._stats[k] / n:.1f}ms" for k in ("detect", "track", "reid", "gallery"))
         line = (
-            f"[stats {self.name}] {1000 / max(self._stats['latency'] / n, 1e-6):.1f} fps | {avg} | "
-            f"latency {self._stats['latency'] / n:.0f}ms | throughput {self.throughput:.1f} fps | "
+            f"[stats {self.name}] fps {n / max(now - self._stats_since, 1e-6):.1f} | "
+            f"latency {self._stats['latency'] / n:.0f}ms | {avg} | "
             f"dropped {self._dropped} frames | people {self.count_people()}"
         )
         self._stats.clear()
         self._n_stats = self._dropped = 0
+        self._stats_since = now
         return line

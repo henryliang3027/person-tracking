@@ -269,8 +269,8 @@ class PersonPipeline:
                             "conf": float(result.detections.conf[i])}, result.detections.xyxy[i])
                           for i, tid in enumerate(result.track_ids)]
         first_frame = latest[self.cameras[0]][3]
-        # fps = 1 / mean latency (decode -> result), throughput = frames actually finished per second (camera.py)
-        perf = [f"fps {cam.fps:.1f}  throughput {cam.throughput:.1f}" for cam in self.cameras]
+        # fps = frames actually finished per second, latency = taking a frame -> its result ready (camera.py)
+        perf = [f"fps {cam.fps:.1f}  latency {cam.latency_ms:.0f} ms" for cam in self.cameras]
         reuse = getattr(self, "_ui_canvas", None)
         if self._ui_panel:
             st = self.service.ui_state()

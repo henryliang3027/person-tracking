@@ -100,7 +100,7 @@ def render(frames, cam_ids, boxes, gid_of, mapping, stats, info, events, tz, ts,
     the box shows the camera's own person_id (ID n, T<track> ? until the gallery names it). An entry whose ids has
     tracked False is a YOLO detection without a track (only drawn with box_type separated).
     box_type combined: one box per track in its ID's color, ID tag above, confidence tag below.
-    info["perf"] (optional): one string per camera, drawn at the right of its title bar (fps / throughput).
+    info["perf"] (optional): one string per camera, drawn at the right of its title bar (fps / latency).
     box_type separated: every YOLO detection a thin green box with a green confidence tag below; every track a red box
     with a red ID tag above.
     panel False: only the camera column, no gallery table / assignments (per_camera has no shared gallery).
@@ -153,7 +153,7 @@ def render(frames, cam_ids, boxes, gid_of, mapping, stats, info, events, tz, ts,
         t = ts[idx].astimezone(tz)
         text(canvas, f"camera {cid}", 12, y0 + 28, 0.75, WHITE, 2)
         text(canvas, f"{t:%Y-%m-%d %H:%M:%S}.{t.microsecond // 1000:03d}  frame {info['frame']}", 300, y0 + 28, 0.6, GRAY)
-        if info.get("perf"):  # main.py: "fps 9.6  throughput 11.0" per camera, right end of its title bar
+        if info.get("perf"):  # main.py: "fps 25.3  latency 51 ms" per camera, right end of its title bar
             (tw, _), _ = cv2.getTextSize(info["perf"][idx], FONT, 0.6, 1)
             text(canvas, info["perf"][idx], lay.vid_w - tw - 12, y0 + 28, 0.6, WHITE)
     if not panel:
