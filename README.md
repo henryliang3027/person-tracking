@@ -17,6 +17,14 @@ cd ~/Documents/Github/person-tracking
     --no-cupola --box-type separated
 ```
 
+用 ssh 登入 AMD 主機時沒有顯示環境，程式會自動改成不開視窗。要讓畫面顯示在 AMD 主機的螢幕上（桌面需已登入），
+執行前先設定：
+
+```bash
+export XDG_RUNTIME_DIR=/run/user/1000 DISPLAY=:0
+export XAUTHORITY=$(ls /run/user/1000/.mutter-Xwaylandauth.* | head -1)   # 檔名每次登入桌面都會變
+```
+
 **NT98800**（要用 `scripts/run_nt98800.sh`，它會設定 Novatek 的 GStreamer 環境並指定 `configs/nt98800.yaml`）
 
 ```bash

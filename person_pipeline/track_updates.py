@@ -18,6 +18,7 @@ from .types import FrameResult
 
 
 ID_KEY = {"pid": "person_id", "tid": "track_id", "both": "track_id"}  # the key records are unique by, per camera
+CONTRACT_SIZE = (3840, 1920)  # (w, h): records carry bbox in pixels of the full 3840x1920 frame (see contract)
 
 
 def records_of(result: FrameResult, camera_id: str, ts: datetime, tz: tzinfo, decimals: int = 6,
@@ -34,6 +35,10 @@ def records_of(result: FrameResult, camera_id: str, ts: datetime, tz: tzinfo, de
     if id_type not in ID_KEY:
         raise ValueError(f"id_type must be one of {sorted(ID_KEY)}, got {id_type!r}")
     key = ID_KEY[id_type]
+    # Frames may be processed downscaled (NT98800/Genio run at 1920x960); the service projects bbox feet onto the
+    # floor plan assuming 3840x1920 equirectangular pixels, so scale back to that size.
+    h, w = result.packet.image.shape[:2]
+    sx, sy = CONTRACT_SIZE[0] / w, CONTRACT_SIZE[1] / h
     best: dict[int, dict] = {}
     for i, tid in enumerate(result.track_ids):
         pid = result.person_ids[i]
@@ -41,7 +46,8 @@ def records_of(result: FrameResult, camera_id: str, ts: datetime, tz: tzinfo, de
             continue
         tid = int(tid)
         emb = result.embeddings.get(tid) if tid in result.clean_tracks else None
-        x1, y1, x2, y2 = (round(float(v), 2) for v in result.detections.xyxy[i])
+        b = result.detections.xyxy[i]
+        x1, y1, x2, y2 = (round(float(v) * s, 2) for v, s in zip(b, (sx, sy, sx, sy)))
         oid = int(pid) if id_type == "pid" else tid
         rec = {"timestamp": iso_time(ts, tz), "camera_id": camera_id, key: oid}
         if id_type == "both":
