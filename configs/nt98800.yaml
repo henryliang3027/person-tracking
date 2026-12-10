@@ -24,13 +24,16 @@ source:
   gst_size: [1920, 960]
 
 detector:
-  # yolo26s 1920x960, INT8, 100 Genio calibration frames, box output cut before the decode (l,t,r,b) and decoded on
-  # the CPU in float. Vs GT (6 clips, every 5th frame): AP50 0.914 / AP50:95 0.704 (NMS 0.7), 0.901 / 0.679 with
-  # iou 0.45 + contain 0.7 below. NPU ~14 ms a frame.
-  weights: /mnt/mtd/yolo26s_1920x960_ltrb_genio100.bin
+  # v26_neg10: yolo26s fine-tuned on person_mix_neg10 (1920, 60 epochs), INT8, the same 100 Genio calibration frames,
+  # box output cut before the decode (l,t,r,b) and decoded on the CPU in float. Vs GT (6 clips, every 5th frame):
+  # AP50 0.923 / AP50:95 0.624 (NMS 0.7), 0.922 / 0.606 with iou 0.45 + contain 0.7 below; P 0.96 at conf 0.55
+  # (fewer false boxes than the stock model). NPU ~14 ms a frame.
+  # stock yolo26s (AP50 0.914 / AP50:95 0.704): /mnt/mtd/yolo26s_1920x960_ltrb_genio100.bin
+  # freeze5 variant (AP50 0.920 / AP50:95 0.658): /mnt/mtd/v26_neg10_freeze5_1920x960_ltrb_genio100.bin
+  weights: /mnt/mtd/v26_neg10_1920x960_ltrb_genio100.bin
   imgsz: [1920, 960]
   box: auto                # ltrb from the file name
-  conf: 0.5                # INT8 scores run ~0.05 below float (as on Genio)
+  conf: 0.55              # INT8 scores run ~0.05 below float (as on Genio)
   iou: 0.45
   contain: 0.7             # drop a box > 70% inside a higher-scored one (INT8 duplicate boxes)
 

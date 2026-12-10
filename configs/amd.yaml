@@ -25,7 +25,10 @@ source:                    # decoding options shared by every camera
   gst_decode: rtph264depay ! h264parse ! avdec_h264
 
 detector:
-  weights: ../models/yolo26m.pt
+  # v26_neg10: yolo26s fine-tuned on person_mix_neg10 (1920, 60 epochs), the model behind NT98800's
+  # v26_neg10_1920x960_ltrb_genio100.bin (same .pt, md5 8554998369cd0710cd012028c7b9b95f). Float, Ultralytics'
+  # own one-to-one head (no NMS), unlike the NT98800 .bin (one-to-many head + NMS iou 0.45 + contain 0.7).
+  weights: ../models/v26_neg10.pt
   imgsz: 1920              # 3840x1920 panorama: people are small, 640 misses many of the
   conf: 0.55                # keep low-score boxes; TrackTrack uses them to keep tracks alive through occlusion
   device: 0                # GPU index, or cpu
