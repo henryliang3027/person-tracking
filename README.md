@@ -57,7 +57,7 @@ cd /py/integrate && python3 main.py \
 **AMD 主機**（1920×960、30 fps；這個 30 fps 版本是從 15 fps 補幀而來，不是原生 30 fps）
 
 ```bash
-cd ~/Documents/Github/person-tracking; ../ultralytics_yolo_test/pvenv/bin/python main.py --source /run/media/ubuntu/TRANS32_2/30FPS/20261123_124935_125035/1920x960_30fps/51_203_20261123_124935_125035.mp4 /run/media/ubuntu/TRANS32_2/30FPS/20261123_124935_125035/1920x960_30fps/51_205_20261123_124935_125035.mp4 --no-cupola --sink opencv --gallery shared --gallery-service http://127.0.0.1:8765
+cd ~/Documents/Github/person-tracking; ../ultralytics_yolo_test/pvenv/bin/python main.py --source /run/media/ubuntu/TRANS32_2/20261123_124935_125035/1920x960_30fps/51_203_20261123_124935_125035.mp4 /run/media/ubuntu/TRANS32_2/20261123_124935_125035/1920x960_30fps/51_205_20261123_124935_125035.mp4 --no-cupola --sink opencv --gallery shared --gallery-service http://127.0.0.1:8765
 ```
 
 **NT98800**（1920×960、15 fps）
