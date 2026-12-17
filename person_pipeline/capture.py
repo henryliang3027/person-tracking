@@ -18,6 +18,13 @@ from .config import SourceConfig
 from .types import FramePacket
 
 
+def scale_frame(image: np.ndarray, size) -> np.ndarray:
+    """Scale a decoded frame down to size = [w, h] (source.gst_size); empty size or a frame no larger: unchanged."""
+    if not size or image.shape[1] <= size[0]:
+        return image
+    return cv2.resize(image, tuple(size), interpolation=cv2.INTER_AREA)
+
+
 class FrameSource(ABC):
     """Background decoder that exposes the latest frame."""
 
@@ -122,7 +129,7 @@ class OpenCVSource(FrameSource):
                 ok, frame = cap.read()
                 if not ok:
                     break
-                self._publish(frame)
+                self._publish(scale_frame(frame, self.cfg.gst_size))
                 if period:  # pace file playback to real time
                     next_t += period
                     time.sleep(max(0.0, next_t - time.monotonic()))

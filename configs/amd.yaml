@@ -23,6 +23,9 @@ source:                    # decoding options shared by every camera
   reconnect_delay_s: 2.0   # wait before reconnecting after the stream drops
   # GStreamer only: depay ! parse ! decode part of the pipeline. H.265 camera -> rtph265depay ! h265parse ! avdec_h265
   gst_decode: rtph264depay ! h264parse ! avdec_h264
+  # Working resolution, as on NT98800 / Genio: frames are scaled right after decoding; YOLO, Re-ID crops and display
+  # all use this size. Boxes sent to the gallery service are scaled back to 3840x1920.
+  gst_size: [1920, 960]
 
 detector:
   # v26_neg10: yolo26s fine-tuned on person_mix_neg10 (1920, 60 epochs), the model behind NT98800's
@@ -51,7 +54,7 @@ reid:
   std: [0.226, 0.226, 0.226]
   # A new (unidentified) track is always embedded once so it gets a person ID. After that, a crop is added to the
   # person's gallery only when it passes all three quality checks below:
-  min_box_height: 48       # px; smaller crops give unreliable embeddings
+  min_box_height: 24       # px at gst_size (48 at full 3840x1920); smaller crops give unreliable embeddings
   min_conf: 0.5            # detection confidence
   max_overlap_iou: 0.3     # box must not overlap another person (the crop would mix two appearances)
   update_interval: 5       # re-embed an already identified track every N processed frames

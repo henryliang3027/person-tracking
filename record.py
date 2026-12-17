@@ -33,10 +33,19 @@ import cv2
 import numpy as np
 
 from person_pipeline import CameraStream, PersonDetector, ReIDExtractor, load_config
+from person_pipeline.capture import scale_frame
 from person_pipeline.config import default_config_path
 from person_pipeline.gallery import make_galleries
 from person_pipeline.track_update_contract import VIDEO_NAME as NAME
-from person_pipeline.track_updates import ID_KEY, TickClock, TrackUpdateWriter, check_batch, iso_time, records_of
+from person_pipeline.track_updates import (
+    CONTRACT_SIZE,
+    ID_KEY,
+    TickClock,
+    TrackUpdateWriter,
+    check_batch,
+    iso_time,
+    records_of,
+)
 from person_pipeline.types import FramePacket
 
 
@@ -71,6 +80,8 @@ def draw_panel(img, r, cid: str, ts: datetime, k: int, recs: list | None, tz, sc
     """One camera's frame: every tracked box, labelled P<person_id> (T<track id> ? before it has one); with
     id_type tid or both, T<track id> (P<person_id> or ?). On a tick frame (recs = the records just sent) the sent boxes are
     thick and say E (embedding sent) or null."""
+    full = CONTRACT_SIZE[0] / img.shape[1]  # frames may be scaled down (source.gst_size); records are in full-size pixels
+    scale *= full
     vis = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     key = ID_KEY[id_type]
     sent = {rec[key]: rec for rec in recs or []}
@@ -81,7 +92,7 @@ def draw_panel(img, r, cid: str, ts: datetime, k: int, recs: list | None, tz, sc
         x1, y1, x2, y2 = (int(round(float(v) * scale)) for v in r.detections.xyxy[i])
         col = (128, 128, 128) if pid is None else _color(int(pid))
         rec = sent.get(pid if id_type == "pid" else int(tid))
-        thick = rec is not None and rec["bbox"] == [round(float(v), 2) for v in r.detections.xyxy[i]]
+        thick = rec is not None and rec["bbox"] == [round(float(v) * full, 2) for v in r.detections.xyxy[i]]
         cv2.rectangle(vis, (x1, y1), (x2, y2), col, 2 if thick else 1)
         if id_type != "pid":
             text = f"T{int(tid)} " + ("?" if pid is None else f"P{pid}")
@@ -190,7 +201,7 @@ def main() -> int:
             frames = [c.read() for c in caps]
             if not all(ok for ok, _ in frames):
                 break
-            imgs = [f for _, f in frames]
+            imgs = [scale_frame(f, cfg.source.gst_size) for _, f in frames]
             ts = [s + timedelta(seconds=k / fps) for s in starts]
             n = clock.due(max(ts))  # one decision for all cameras: they send in the same batch
             dets_list = detector.detect(imgs)
@@ -211,7 +222,7 @@ def main() -> int:
                     if args.id_type == "both" and rec["person_id"] is not None:
                         person_ids[cid].add(rec["person_id"])
                     if rec["embedding"] is None:
-                        h = rec["bbox"][3] - rec["bbox"][1]
+                        h = (rec["bbox"][3] - rec["bbox"][1]) * img.shape[0] / CONTRACT_SIZE[1]  # px of the processed frame
                         st["null_small_box" if h < cfg.reid.min_box_height else "null_overlap_or_conf"] += 1
                 no_pid = sum(1 for i, tid in enumerate(r.track_ids) if tid >= 0 and r.person_ids[i] is None)
                 st["tracked_without_person_id"] += no_pid

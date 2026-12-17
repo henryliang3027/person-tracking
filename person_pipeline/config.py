@@ -45,7 +45,9 @@ class SourceConfig:
     transport: str = "tcp"
     reconnect_delay_s: float = 2.0
     gst_decode: str = "rtph264depay ! h264parse ! avdec_h264"
-    gst_size: list = field(default_factory=list)  # [w, h]: scale right after decoding; empty = native size
+    # [w, h]: working resolution, frames are scaled to it right after decoding (every backend and record.py), so
+    # detection, Re-ID crops and display all use it; empty = native size
+    gst_size: list = field(default_factory=list)
     gst_convert_threads: int = 1  # videoconvert n-threads (BGR conversion of large frames is CPU heavy)
     # gstreamer / nnstreamer, rtsp:// H.264 only: decode on the MediaTek VDEC (v4l2h264dec) and scale / convert to BGR
     # on the MDP (v4l2convert) instead of avdec_h264 + videoscale + videoconvert on the CPU (Genio 720, one 3840x1920
