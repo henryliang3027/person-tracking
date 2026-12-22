@@ -19,6 +19,7 @@ import cv2
 
 from .camera import CameraStream
 from .config import CameraConfig, PipelineConfig
+from .detect_worker import DetectedSource, DetectionWorker
 from .detector import PersonDetector  # ultralytics is imported only when a detector is created
 from .recorder import VideoRecorder
 from .gallery import make_galleries
@@ -58,9 +59,13 @@ class PersonPipeline:
         # nnstreamer (MediaTek Genio): YOLO runs on the NPU inside each camera's GStreamer graph, frames arrive with
         # their detections, so no detector is loaded here
         self.detector = None
+        self._det_worker = None  # detector.worker: YOLO on its own thread(s), overlapping track / Re-ID (detect_worker.py)
         if cfg.source.backend not in ("nnstreamer", "nvtnpu"):
-            self.detector = PersonDetector(cfg.detector)
-            self.detector.warmup(batch=n)
+            if cfg.detector.worker == "off":
+                self.detector = PersonDetector(cfg.detector)
+                self.detector.warmup(batch=n)
+            else:
+                self._det_worker = DetectionWorker(cfg.detector.worker, lambda: PersonDetector(cfg.detector), n)
         self.reid = ReIDExtractor(cfg.reid)
         self.service = None
         self.tz = ZoneInfo(cfg.record.timezone)
@@ -314,6 +319,10 @@ class PersonPipeline:
     def run(self) -> None:
         for cam in self.cameras:
             cam.start()
+        if self._det_worker is not None:  # the main loop now gets packets that already carry their detections
+            for cam in self.cameras:
+                cam.source = DetectedSource(cam.source).start()
+            self._det_worker.start([cam.source for cam in self.cameras])
         last_report = time.monotonic()
         last_draws, last_draw_s, last_show_s = 0, 0.0, 0.0
         self._running = True
@@ -363,6 +372,8 @@ class PersonPipeline:
         finally:
             if self.service is not None:
                 self.service.close()
+            if self._det_worker is not None:
+                self._det_worker.stop()
             for cam in self.cameras:
                 cam.stop()
             if self._ui_thread is not None:

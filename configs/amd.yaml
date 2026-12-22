@@ -36,6 +36,8 @@ detector:
   conf: 0.55                # keep low-score boxes; TrackTrack uses them to keep tracks alive through occlusion
   device: 0                # GPU index, or cpu
   half: true               # FP16 inference on GPU
+  worker: per_camera       # off | per_camera | batch: YOLO on its own thread(s), see person_pipeline/detect_worker.py
+                           # main.py, 124935 4K 30 fps x2, window + service: off 27.6 fps per camera, per_camera 29.8, batch 29.8
 
 tracker:                   # parameters override ultralytics/cfg/trackers/<tracker_type>.yaml
   tracker_type: bytetrack   # bytetrack | tracktrack

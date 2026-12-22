@@ -70,6 +70,10 @@ class DetectorConfig:
     box: str = "auto"
     device: Any = 0
     half: bool = True
+    # Ultralytics backends: off = YOLO in the main loop (detect, track, Re-ID one after the other) | per_camera = one
+    # YOLO thread and model per camera, one frame per inference | batch = one YOLO thread, every camera's newest frame
+    # in one batch. per_camera / batch overlap detection with tracking / Re-ID (detect_worker.py)
+    worker: str = "off"
 
 
 @dataclass

@@ -55,7 +55,12 @@ class OrtReIDExtractor:
         available = ort.get_available_providers()
         # entries are "Name" or {"Name": {option: value}} (e.g. NeuronExecutionProvider flags, see config_genio.yaml)
         providers = [_provider(p) for p in cfg.providers if _provider_name(p) in available] or ["CPUExecutionProvider"]
-        self.session = ort.InferenceSession(cfg.model, providers=providers)
+        opts = ort.SessionOptions()
+        if _provider_name(providers[0]) == "CPUExecutionProvider":
+            # Idle Re-ID threads sleep instead of busy-waiting: spinning takes CPU time from decoding and YOLO pre- /
+            # post-processing (AMD, main.py on two 4K 30 fps files: 24 fps per camera with spinning, 28 without)
+            opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        self.session = ort.InferenceSession(cfg.model, sess_options=opts, providers=providers)
         inp = self.session.get_inputs()[0]
         self.input_name = inp.name
         # Export may have a fixed batch of 1; batch all crops in one call only when the batch axis is dynamic.
