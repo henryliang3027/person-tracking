@@ -4,7 +4,8 @@ The interface itself (format, tick clock, validation) is in track_update_contrac
 
 id_type "pid" (default) writes that interface. id_type "tid" is for building tracklet data, not for the shared gallery:
 one record per tracker track, with "track_id" in place of "person_id". id_type "both" is "tid" plus the track's
-"person_id" (null while it has none) in every record (see records_of).
+"person_id" (null while it has none) in every record (see records_of). id_type "both_and_conf" is "both" plus the
+YOLO confidence ("conf") of the track's box in that frame.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from .track_update_contract import EMBEDDING_DIM, TickClock, iso_time, validate_
 from .types import FrameResult
 
 
-ID_KEY = {"pid": "person_id", "tid": "track_id", "both": "track_id"}  # the key records are unique by, per camera
+ID_KEY = {"pid": "person_id", "tid": "track_id", "both": "track_id", "both_and_conf": "track_id"}  # the key records are unique by, per camera
 CONTRACT_SIZE = (3840, 1920)  # (w, h): records carry bbox in pixels of the full 3840x1920 frame (see contract)
 
 
@@ -31,7 +32,10 @@ def records_of(result: FrameResult, camera_id: str, ts: datetime, tz: tzinfo, de
     run, restarting at 1 every run). Every track is sent, with or without a person_id, and nothing is merged.
 
     id_type "both": as "tid", and each record also carries "person_id" (the gallery's ID for that track, None while it
-    has none). Two tracks bound to one person give two records with the same person_id."""
+    has none). Two tracks bound to one person give two records with the same person_id.
+
+    id_type "both_and_conf": as "both", plus "conf", the detector confidence of the box this frame (only boxes at or
+    above detector.conf reach the tracker, so every conf is >= that threshold)."""
     if id_type not in ID_KEY:
         raise ValueError(f"id_type must be one of {sorted(ID_KEY)}, got {id_type!r}")
     key = ID_KEY[id_type]
@@ -50,9 +54,11 @@ def records_of(result: FrameResult, camera_id: str, ts: datetime, tz: tzinfo, de
         x1, y1, x2, y2 = (round(float(v) * s, 2) for v, s in zip(b, (sx, sy, sx, sy)))
         oid = int(pid) if id_type == "pid" else tid
         rec = {"timestamp": iso_time(ts, tz), "camera_id": camera_id, key: oid}
-        if id_type == "both":
+        if id_type in ("both", "both_and_conf"):
             rec["person_id"] = None if pid is None else int(pid)
         rec["bbox"] = [x1, y1, x2, y2]
+        if id_type == "both_and_conf":
+            rec["conf"] = round(float(result.detections.conf[i]), 4)
         rec["embedding"] = None if emb is None else [round(float(v), decimals) for v in emb]
         old = best.get(oid)
         if old is None or _area(rec["bbox"]) > _area(old["bbox"]):
@@ -63,7 +69,7 @@ def records_of(result: FrameResult, camera_id: str, ts: datetime, tz: tzinfo, de
 def check_batch(batch: dict, tz: tzinfo) -> list[str]:
     """validate_batch for any id_type: a "track_id" record is checked like a "person_id" one (positive int, at most
     once per camera per batch). A "both" record (track_id and person_id) also needs person_id None or a positive int;
-    it may repeat within a batch."""
+    it may repeat within a batch. A "both_and_conf" record also needs "conf", a number in [0, 1]."""
     extra: list[str] = []
     if isinstance(batch, dict) and isinstance(batch.get("records"), list):
         records = []
@@ -74,6 +80,10 @@ def check_batch(batch: dict, tz: tzinfo) -> list[str]:
                     pid = r.pop("person_id")
                     if pid is not None and (not isinstance(pid, int) or isinstance(pid, bool) or pid < 1):
                         extra.append(f"person_id {pid!r}")
+                if "conf" in r:
+                    c = r.pop("conf")
+                    if not isinstance(c, (int, float)) or isinstance(c, bool) or not 0 <= c <= 1:
+                        extra.append(f"conf {c!r}")
                 r["person_id"] = r.pop("track_id")
             records.append(r)
         batch = {**batch, "records": records}

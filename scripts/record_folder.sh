@@ -3,13 +3,13 @@
 # <cam2>_ video of the same time window, and the output goes to <folder>/<id-type>/<date>_<start>_<end>/.
 #
 #   scripts/record_folder.sh /run/media/ubuntu/TRANS32_2/At_Least_1_Minute/Easy both
-#   scripts/record_folder.sh <folder> [id-type: pid|tid|both, default both] [extra record.py args, e.g. --show]
+#   scripts/record_folder.sh <folder> [id-type: pid|tid|both|both_and_conf, default both] [extra record.py args, e.g. --show]
 #
 # Env: CAM1 (default 51_203), CAM2 (default 51_205), PYTHON (default: python3 on PATH, e.g. an activated venv).
 # Pairs whose tracklets.jsonl already exists are skipped; pass --overwrite to redo them.
 set -uo pipefail
 
-DIR=${1:?usage: $0 <folder> [pid|tid|both] [record.py args...]}
+DIR=${1:?usage: $0 <folder> [pid|tid|both|both_and_conf] [record.py args...]}
 TYPE=${2:-both}
 shift $(( $# >= 2 ? 2 : 1 ))
 CAM1=${CAM1:-51_203}

@@ -15,7 +15,9 @@ and the only kind groundtruth/tracklets_to_mot.py and visualize_track_updates.py
 --id-type tid: records carry "track_id" (the tracker's ID) instead, one record per track, also tracks without a
 person_id yet; for building tracklet data.
 --id-type both: as tid, and every record also carries "person_id" (null while the track has none yet).
-summary.json says which one a file holds ("id_type"). tid and both files are not for the shared gallery.
+--id-type both_and_conf: as both, and every record also carries "conf" (YOLO confidence of that box; only boxes at
+or above detector.conf are tracked, so all are over the threshold).
+summary.json says which one a file holds ("id_type"). tid, both and both_and_conf files are not for the shared gallery.
 """
 
 from __future__ import annotations
@@ -55,9 +57,10 @@ def parse_args():
     p.add_argument("--config", default=default_config_path())
     p.add_argument("--camera-ids", nargs="+", help="camera_id per video (default: from the file names)")
     p.add_argument("--start", help="local start time of every video, YYYY-MM-DD HH:MM:SS (default: from the names)")
-    p.add_argument("--id-type", choices=["pid", "tid", "both"], default="pid",
+    p.add_argument("--id-type", choices=["pid", "tid", "both", "both_and_conf"], default="pid",
                    help="pid: person_id per record (shared-gallery interface, default) | tid: track_id per record "
-                   "(tracklet data) | both: track_id and person_id per record (tracklet data)")
+                   "(tracklet data) | both: track_id and person_id per record (tracklet data) | both_and_conf: both + "
+                   "YOLO confidence per record")
     p.add_argument("--interval", type=int, default=5, help="frames between batches (5 at 15 fps = every 1/3 s)")
     p.add_argument("--out", help="output folder (default: ../results/track_updates/<date>_<start>_<end>)")
     p.add_argument("--overwrite", action="store_true", help="replace an existing tracklets.jsonl")
@@ -176,7 +179,8 @@ def main() -> int:
     out_path = out_dir / "tracklets.jsonl"
     if out_path.exists() and not args.overwrite:
         raise SystemExit(f"{out_path} exists; pick another --out or pass --overwrite")
-    carry = "track_id and person_id" if args.id_type == "both" else ID_KEY[args.id_type]
+    carry = {"both": "track_id and person_id", "both_and_conf": "track_id, person_id and conf"}.get(
+        args.id_type, ID_KEY[args.id_type])
     print(f"[record] id type {args.id_type} (records carry {carry})")
     print(f"[record] cameras {cam_ids}, start {[s.astimezone(tz).isoformat() for s in starts]}, {fps:g} fps, "
           f"batch every {args.interval} frames ({float(period):.3f}s)")
@@ -219,7 +223,7 @@ def main() -> int:
                 st["records"] += len(recs)
                 for rec in recs:
                     persons[cid].add(rec[ID_KEY[args.id_type]])
-                    if args.id_type == "both" and rec["person_id"] is not None:
+                    if args.id_type in ("both", "both_and_conf") and rec["person_id"] is not None:
                         person_ids[cid].add(rec["person_id"])
                     if rec["embedding"] is None:
                         h = (rec["bbox"][3] - rec["bbox"][1]) * img.shape[0] / CONTRACT_SIZE[1]  # px of the processed frame
@@ -267,6 +271,8 @@ def main() -> int:
         "processing_s": round(time.monotonic() - t0, 1),
         "cameras": {},
     }
+    if args.id_type == "both_and_conf":
+        summary["detector_conf_threshold"] = cfg.detector.conf
     for c in cam_ids:
         st = stats[c]
         nulls = st["null_small_box"] + st["null_overlap_or_conf"]
@@ -281,7 +287,7 @@ def main() -> int:
             "tracked_without_person_id": st["tracked_without_person_id"],
             f"distinct_{ID_KEY[args.id_type]}s": sorted(persons[c]),
         }
-        if args.id_type == "both":
+        if args.id_type in ("both", "both_and_conf"):
             summary["cameras"][c]["distinct_person_ids"] = sorted(person_ids[c])
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2))
     print(json.dumps(summary, indent=2))
