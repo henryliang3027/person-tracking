@@ -8,6 +8,7 @@
                                                            # the gallery service (gallery.service_url, port 8765)
     python main.py --source a.mp4 b.mp4 --gallery shared --gallery-service none   # in-process shared gallery
     python main.py --source a.mp4 b.mp4 --sink kmssink    # NT98800: full screen straight to HDMI (Ctrl+C stops)
+    python main.py --source a.mp4 b.mp4 --gallery shared --floorplan   # + a window with everybody on the 2D floor plan
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from person_pipeline import CameraConfig, PersonPipeline, load_config
-from person_pipeline.config import default_config_path
+from person_pipeline.config import REPO_ROOT, default_config_path
 
 
 def parse_args():
@@ -62,6 +63,14 @@ def parse_args():
         help="override display.box_type (portrait / landscape layout): combined = one box per track colored by ID; "
         "separated = red track box + ID, green detection box + confidence",
     )
+    p.add_argument(
+        "--floorplan",
+        nargs="?",
+        const=str(REPO_ROOT / "configs" / "floorplan.yaml"),
+        metavar="FILE",
+        help="open a second window with everybody's position on the 2D floor plan ; only with --gallery shared "
+        "and sink opencv. FILE: calibration, default configs/floorplan.yaml",
+    )
     return p.parse_args()
 
 
@@ -102,6 +111,8 @@ def main():
         cfg.display.layout = args.layout
     if args.box_type:
         cfg.display.box_type = args.box_type
+    if args.floorplan:
+        cfg.display.floorplan = os.path.abspath(args.floorplan)
     if args.save:
         cfg.display.save_path = os.path.abspath(args.save)
 

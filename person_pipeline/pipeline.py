@@ -126,8 +126,23 @@ class PersonPipeline:
         self._camera_ids = {}  # CameraStream -> camera_id (sent to the service, shown over the camera in the UI)
         self._video_start = {}  # CameraStream -> local start time of a video file (frame time = start + k / fps)
         self._clocks = {}  # CameraStream -> its own TickClock (all anchored at whole UTC seconds, so they agree)
-        if use_service or self.layout is not None:
+        self.floorplan = None  # floorplan.FloorPlan: the 2D plan window (--floorplan)
+        use_floorplan = bool(cfg.display.floorplan)
+        if use_floorplan and cfg.gallery.mode != "shared":
+            print("[pipeline] --floorplan only works with --gallery shared: not shown")
+            use_floorplan = False
+        if use_floorplan and not (cfg.display.show and cfg.display.sink == "opencv"):
+            print("[pipeline] --floorplan needs a desktop window (display.show, sink opencv): not shown")
+            use_floorplan = False
+        if use_service or self.layout is not None or use_floorplan:
             self._setup_camera_ids()
+        if use_floorplan:
+            from .floorplan import FloorPlan
+            from .gallery_ui import gcolor
+            from .visualizer import person_color
+
+            self.floorplan = FloorPlan(cfg.display.floorplan, list(self._camera_ids.values()),
+                                       color=gcolor if self.layout is not None else person_color)  # as in the video
         if use_service:
             self._setup_service()
         self._running = False
@@ -172,7 +187,7 @@ class PersonPipeline:
     def _process(self, cam: CameraStream, packet: FramePacket, dets, detect_ms: float):
         if self.service is None:
             result = cam.process(packet, dets, detect_ms)
-            ts = self._frame_time(cam, packet) if self.layout is not None else None
+            ts = self._frame_time(cam, packet) if self.layout is not None or self.floorplan is not None else None
         else:
             cid = self._camera_ids[cam]
             ts = self._frame_time(cam, packet)
@@ -181,6 +196,8 @@ class PersonPipeline:
             if n is not None:
                 self.service.add(cid, n, result, ts)  # records carry the local person_id; sent in the background
             result.person_ids = self.service.global_ids(cid, result)  # display / Cupola show the global IDs
+        if self.floorplan is not None:
+            self.floorplan.update(self._camera_ids[cam], result, ts)
         if self.layout is not None:
             with self._ui_cond:
                 self._latest[cam] = (packet.image, result, ts, packet.frame_id)
@@ -212,6 +229,8 @@ class PersonPipeline:
                 if len(latest) < len(self.cameras):
                     continue  # wait until every camera has a frame
                 self._draw_gallery_ui(latest)
+                if self.floorplan is not None:
+                    self.floorplan.show()
                 self._poll_keys()
         finally:
             if self._ui_writer is not None:
@@ -253,6 +272,8 @@ class PersonPipeline:
                     t = time.perf_counter()
                     self._draw_gallery_ui(view)
                     self._ui_draw_s += time.perf_counter() - t
+            if self.floorplan is not None:
+                self.floorplan.show()
             self._poll_keys()
             next_t = max(next_t + period, time.monotonic() - period)  # never try to catch up more than one frame
             time.sleep(max(next_t - time.monotonic(), 0.0))
@@ -349,6 +370,8 @@ class PersonPipeline:
                 for (cam, packet), dets, ms in zip(batch, dets_list, detect_ms):
                     cam.output(self._process(cam, packet, dets, ms))
 
+                if self.layout is None and self.floorplan is not None:
+                    self.floorplan.show()
                 if self.layout is None and self.cfg.display.show and cv2.waitKey(1) & 0xFF == ord("q"):
                     break
 

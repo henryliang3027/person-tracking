@@ -78,6 +78,7 @@ cd /root/person-tracking; bash scripts/run_nt98800.sh --source /mnt/mtd/integrat
 | `--sink` | 顯示方式 | `opencv`：桌面上的 OpenCV 視窗（按 `q` 結束）；`kmssink`：全螢幕直出 HDMI（NT98800，執行時會暫停 weston 桌面）；`wayland`：weston 上的全螢幕視窗。後兩者用 Ctrl+C 結束 |
 | `--layout` | 視窗版面 | `landscape`：兩支攝影機放在同一個 1920×1080 視窗；`portrait`：1200×1920（Genio 面板）；`cameras`：一支攝影機一個視窗 |
 | `--box-type` | 框的畫法 | `combined`：每個 track 一個框，顏色跟著 ID；`separated`：紅色追蹤框 + ID、綠色偵測框 + 信心值 |
+| `--floorplan [設定檔]` | 另開平面圖視窗 | 顯示每個人在 2D 平面圖上的位置，預設用 `configs/floorplan.yaml`；**只在 `--gallery shared` 時有效**，兩台看到的同一人會合成一點。實心點：看得到腳；空心圈：兩台方向的交點；虛線：只知道方向。只支援 `--sink opencv`，目前的標定只對 2026-12-01、12-02 的影片確認過 |
 | `--no-show` | 不開視窗 | 只跑處理和統計，常用來量測 |
 | `--save` | 把畫面錄成影片 | `--save out.mp4`（每支攝影機一個檔） |
 | `--backend` | 讀取後端（AMD 主機） | `opencv` 或 `gstreamer` |

@@ -136,6 +136,9 @@ class DisplayConfig:
     # desktop is stopped meanwhile and restarted after) | wayland = full-screen waylandsink on the weston desktop.
     # kmssink / wayland show the combined view (portrait / landscape layout) of two cameras; see display_sink.py
     sink: str = "opencv"
+    # floor-plan calibration file (configs/floorplan.yaml): open a second window with everybody's position on the 2D plan;
+    # empty = off. Needs gallery.mode shared and sink opencv; see floorplan.py
+    floorplan: str = ""
 
 
 @dataclass
@@ -217,6 +220,7 @@ def load_config(path: str | Path) -> PipelineConfig:
     )
     cfg.detector.weights = _resolve(cfg.detector.weights, base)
     cfg.reid.model = _resolve(cfg.reid.model, base)
+    cfg.display.floorplan = _resolve(cfg.display.floorplan, base) or ""
     if cfg.display.save_path:
         cfg.display.save_path = _resolve(cfg.display.save_path, base)
     return cfg
