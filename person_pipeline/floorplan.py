@@ -1,5 +1,8 @@
 """Floor-plan view (main.py --floorplan): where the tracked people of both cameras stand on the 2D plan.
 
+Drawn in the panel next to (landscape) or below (portrait) the two videos, in place of the shared gallery's table and
+assignment log; only with display.layout cameras (no combined view) it gets a window of its own.
+
 Each camera is an upright 360-degree (equirectangular) camera with a known plan position, height, yaw and small tilt
 (configs/floorplan.yaml), so an image point gives a direction in the room. A person's position comes from, in this order:
 
@@ -33,8 +36,8 @@ SYNC_S = 0.2  # only combine the cameras' results when their frame times are thi
 PERIOD_S = 0.1  # redraw at most this often
 TRAIL_S = 3.0
 SMOOTH = 0.5  # weight of the new position (1 = no smoothing)
-PX_PER_M = 60.0
-LIST_H = 300  # rows below the plan: legend + one line per person
+PX_PER_M = 60.0  # own window; in the panel the plan is scaled to fit
+LEGEND_H = 56  # rows below the plan: legend + the date warning
 BG, INK, DIM, RED = (247, 250, 250), (40, 40, 40), (120, 120, 120), (40, 40, 210)
 
 
@@ -89,7 +92,8 @@ class FloorPlan:
 
     WINDOW = "floor plan"
 
-    def __init__(self, path: str, camera_ids: list[str], color=gcolor):
+    def __init__(self, path: str, camera_ids: list[str], color=gcolor, size: tuple[int, int] | None = None):
+        """size: (w, h) of the image to draw, the plan fitted into it and centred; None = PX_PER_M, for the window."""
         cfg = YAML.load(path)
         self.color = color
         self.cams = {c: PlanCamera(cfg["cameras"][c]) for c in camera_ids if c in cfg["cameras"]}
@@ -103,6 +107,7 @@ class FloorPlan:
         self.outline = np.array(cfg["outline"], float)
         x0, y0, x1, y1 = cfg["view"]
         self.origin = np.array([x0, y0], float)
+        self._scale(x1 - x0, y1 - y0, size)
         self.base = self._background(Path(path).parent / cfg["image"], cfg["image_px_per_m"], x0, y0, x1, y1)
         self._latest: dict[str, tuple] = {}  # camera id -> (frame time, [(person id, box)])
         self._trail: dict = {}  # person key -> [(frame time in s, position)]
@@ -110,17 +115,24 @@ class FloorPlan:
         self.note = ""
         self._next = 0.0
         self._opened = self._closed = False
+        self._panel: np.ndarray | None = None
 
-    @staticmethod
-    def _background(path: Path, k: float, x0, y0, x1, y1) -> np.ndarray:
+    def _scale(self, w_m: float, h_m: float, size: tuple[int, int] | None) -> None:
+        """Pixels per metre, and where the plan (pw x ph, legend below it) sits in the image (w x h)."""
+        self.k = PX_PER_M if size is None else min(size[0] / w_m, (size[1] - LEGEND_H) / h_m)
+        self.pw, self.ph = int(w_m * self.k + 1e-6), int(h_m * self.k + 1e-6)
+        self.w, self.h = size or (self.pw, self.ph + LEGEND_H)
+        self.ox, self.oy = (self.w - self.pw) // 2, (self.h - LEGEND_H - self.ph) // 2
+
+    def _background(self, path: Path, k: float, x0, y0, x1, y1) -> np.ndarray:
         img = cv2.imread(str(path))
         if img is None:
             raise FileNotFoundError(f"--floorplan: cannot read the plan image {path}")
         img = img[int(y0 * k):int(y1 * k), int(x0 * k):int(x1 * k)]
-        w, h = int((x1 - x0) * PX_PER_M), int((y1 - y0) * PX_PER_M)
-        base = np.full((h + LIST_H, w, 3), BG, np.uint8)
-        base[:h] = cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA)
-        y = h + 24
+        base = np.full((self.h, self.w, 3), BG, np.uint8)
+        base[self.oy:self.oy + self.ph, self.ox:self.ox + self.pw] = cv2.resize(img, (self.pw, self.ph),
+                                                                                interpolation=cv2.INTER_AREA)
+        y = self.oy + self.ph + 24
         cv2.circle(base, (18, y - 5), 7, DIM, -1, cv2.LINE_AA)
         text(base, "feet visible", 32, y, 0.5, INK)
         cv2.circle(base, (158, y - 5), 7, DIM, 3, cv2.LINE_AA)
@@ -184,7 +196,7 @@ class FloorPlan:
 
     # ---- drawing ----
     def _px(self, p) -> tuple[int, int]:
-        x, y = (np.asarray(p) - self.origin) * PX_PER_M
+        x, y = (np.asarray(p) - self.origin) * self.k
         return int(round(x)), int(round(y))
 
     def _wall(self, o: np.ndarray, d: np.ndarray) -> float:
@@ -201,8 +213,7 @@ class FloorPlan:
     def draw(self) -> np.ndarray:
         people, now = self.locate()
         img = self.base.copy()
-        plan_h = img.shape[0] - LIST_H
-        plan = img[:plan_h]
+        plan = img[self.oy:self.oy + self.ph, self.ox:self.ox + self.pw]
         for p in people:
             if p["pos"] is None or p["label"] == "?":
                 continue
@@ -219,7 +230,6 @@ class FloorPlan:
             for (t0, a), (t1, b) in zip(tr, tr[1:]):
                 if t1 - t0 < 0.5 and np.hypot(*(a - b)) < 1.0:
                     cv2.line(plan, self._px(a), self._px(b), colors.get(key, DIM), 2, cv2.LINE_AA)
-        rows = []
         for p in sorted(people, key=lambda p: p["label"]):
             col = p["color"]
             if p["how"] == "direction":
@@ -229,34 +239,15 @@ class FloorPlan:
                     for s in np.arange(0.4, far, 0.3):
                         cv2.line(plan, self._px(o + d * s), self._px(o + d * min(s + 0.12, far)), col, 2, cv2.LINE_AA)
                     text(plan, p["label"], *self._px(o + d * far * 0.6), 0.45, INK)
-                msg = f"direction only, feet hidden ({', '.join(p['bearing'])})"
             elif p["how"] == "conflict":
                 a, b = p["feet"].values()
                 cv2.line(plan, self._px(a), self._px(b), RED, 1, cv2.LINE_AA)
                 for q in (a, b):
                     self._dot(plan, q, col, p["label"])
-                msg = f"the cameras disagree by {p['gap']:.1f} m: probably two people with one ID"
             else:
                 self._dot(plan, p["pos"], col, p["label"], hollow=p["how"] == "crossing")
-                if p["how"] == "crossing":
-                    msg = "crossing of both cameras' directions"
-                elif p["gap"] is not None:
-                    msg = f"feet seen by both cameras, {p['gap']:.2f} m apart"
-                else:
-                    msg = f"feet seen by {next(iter(p['feet']))}"
-            if p["label"] != "?":
-                rows.append((p["label"], msg, col, p["how"] == "conflict"))
-        y = plan_h + 54
-        for i, (label, msg, col, bad) in enumerate(rows):
-            if y > img.shape[0] - 30:
-                text(img, f"+{len(rows) - i} more", 12, y, 0.5, DIM)
-                break
-            cv2.rectangle(img, (10, y - 14), (24, y), col, -1)
-            text(img, label, 32, y, 0.5, INK)
-            text(img, msg, 150, y, 0.5, RED if bad else INK)
-            y += 22
         if self.note:
-            text(img, self.note, 12, img.shape[0] - 8, 0.45, RED)
+            text(img, self.note, 12, self.oy + self.ph + 48, 0.45, RED)
         return img
 
     def _dot(self, img, pos, col, label, hollow=False) -> None:
@@ -269,19 +260,33 @@ class FloorPlan:
         text(img, label, x + 13, y - 6, 0.5, (255, 255, 255), 4)
         text(img, label, x + 13, y - 6, 0.5, INK, 1)
 
-    # ---- window (UI thread only) ----
+    def _check_date(self) -> None:
+        if self._checked_date or not self._latest:
+            return
+        self._checked_date = True
+        day = f"{next(iter(self._latest.values()))[0]:%Y-%m-%d}"
+        if self.dates and day not in self.dates:
+            self.note = f"calibrated for {', '.join(self.dates)}, not checked for {day}: positions may be off"
+            print(f"[floorplan] {self.note}")
+
+    # ---- panel of the combined view (UI thread only) ----
+    def panel(self) -> np.ndarray:
+        """The current plan, redrawn at most every PERIOD_S."""
+        now = time.monotonic()
+        if self._panel is None or now >= self._next:
+            self._next = now + PERIOD_S
+            self._check_date()
+            self._panel = self.draw()
+        return self._panel
+
+    # ---- own window (display.layout cameras; the thread that owns the other windows) ----
     def show(self) -> None:
         """Redraw the window, at most every PERIOD_S. Closing it stops the plan only, not the program."""
         now = time.monotonic()
         if self._closed or now < self._next or not self._latest:
             return
         self._next = now + PERIOD_S
-        if not self._checked_date:
-            self._checked_date = True
-            day = f"{next(iter(self._latest.values()))[0]:%Y-%m-%d}"
-            if self.dates and day not in self.dates:
-                self.note = f"calibrated for {', '.join(self.dates)}, not checked for {day}: positions may be off"
-                print(f"[floorplan] {self.note}")
+        self._check_date()
         if self._opened and cv2.getWindowProperty(self.WINDOW, cv2.WND_PROP_VISIBLE) < 1:
             self._closed = True
             return

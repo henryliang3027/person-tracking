@@ -94,7 +94,7 @@ def _tag(img, s, x, y_top, y_bot, col, above, fg=(0, 0, 0)):
 
 def render(frames, cam_ids, boxes, gid_of, mapping, stats, info, events, tz, ts, lay: Layout = LAYOUTS["landscape"],
            panel_cache: dict | None = None, panel_key=None, panel: bool = True, box_type: str = "combined",
-           out: np.ndarray | None = None):
+           out: np.ndarray | None = None, plan: np.ndarray | None = None):
     """boxes: camera -> [(ids, xyxy)]; ids holds track_id / person_id and optionally conf (the YOLO score, drawn under
     the box; the ID goes above it). gid_of: (camera, unit_key) -> global_person_id, shown as G###; None = per_camera:
     the box shows the camera's own person_id (ID n, T<track> ? until the gallery names it). An entry whose ids has
@@ -107,6 +107,7 @@ def render(frames, cam_ids, boxes, gid_of, mapping, stats, info, events, tz, ts,
     panel_cache / panel_key: the gallery panel only changes when a batch comes back from the service, so a caller
     drawing every frame (main.py) passes a dict and e.g. the number of batches sent; the panel is then redrawn only
     when the key changes (on the Genio board this halves the per-frame cost).
+    plan: image shown in the panel instead of the gallery table / assignments (floorplan.py), of the panel's size.
     out: a canvas of the right size to draw into again (saves allocating ~3-6 MB every frame); None = a new one."""
     x0, py = lay.panel
     cw, ch = (lay.w, lay.h) if panel else ((x0, lay.h) if x0 > 0 else (lay.w, py))
@@ -157,6 +158,10 @@ def render(frames, cam_ids, boxes, gid_of, mapping, stats, info, events, tz, ts,
             (tw, _), _ = cv2.getTextSize(info["perf"][idx], FONT, 0.6, 1)
             text(canvas, info["perf"][idx], lay.vid_w - tw - 12, y0 + 28, 0.6, WHITE)
     if not panel:
+        return canvas
+
+    if plan is not None:
+        canvas[py:, x0:] = plan
         return canvas
 
     # ---- gallery panel (right in landscape, bottom in portrait) ----

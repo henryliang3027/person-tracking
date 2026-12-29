@@ -8,7 +8,7 @@
                                                            # the gallery service (gallery.service_url, port 8765)
     python main.py --source a.mp4 b.mp4 --gallery shared --gallery-service none   # in-process shared gallery
     python main.py --source a.mp4 b.mp4 --sink kmssink    # NT98800: full screen straight to HDMI (Ctrl+C stops)
-    python main.py --source a.mp4 b.mp4 --gallery shared --floorplan   # + a window with everybody on the 2D floor plan
+    python main.py --source a.mp4 b.mp4 --gallery shared --floorplan   # everybody on the 2D floor plan, right of the videos
 """
 
 from __future__ import annotations
@@ -68,8 +68,9 @@ def parse_args():
         nargs="?",
         const=str(REPO_ROOT / "configs" / "floorplan.yaml"),
         metavar="FILE",
-        help="open a second window with everybody's position on the 2D floor plan ; only with --gallery shared "
-        "and sink opencv. FILE: calibration, default configs/floorplan.yaml",
+        help="show everybody's position on the 2D floor plan in place of the shared gallery's table and assignment log "
+        "(--layout cameras: in a window of its own); only with --gallery shared. FILE: calibration, default "
+        "configs/floorplan.yaml",
     )
     return p.parse_args()
 

@@ -126,13 +126,13 @@ class PersonPipeline:
         self._camera_ids = {}  # CameraStream -> camera_id (sent to the service, shown over the camera in the UI)
         self._video_start = {}  # CameraStream -> local start time of a video file (frame time = start + k / fps)
         self._clocks = {}  # CameraStream -> its own TickClock (all anchored at whole UTC seconds, so they agree)
-        self.floorplan = None  # floorplan.FloorPlan: the 2D plan window (--floorplan)
+        self.floorplan = None  # floorplan.FloorPlan (--floorplan): in the combined view's panel, else its own window
         use_floorplan = bool(cfg.display.floorplan)
         if use_floorplan and cfg.gallery.mode != "shared":
             print("[pipeline] --floorplan only works with --gallery shared: not shown")
             use_floorplan = False
-        if use_floorplan and not (cfg.display.show and cfg.display.sink == "opencv"):
-            print("[pipeline] --floorplan needs a desktop window (display.show, sink opencv): not shown")
+        if use_floorplan and self.layout is None and not (cfg.display.show and cfg.display.sink == "opencv"):
+            print("[pipeline] --floorplan needs the combined view (display.layout) or a desktop window: not shown")
             use_floorplan = False
         if use_service or self.layout is not None or use_floorplan:
             self._setup_camera_ids()
@@ -141,8 +141,11 @@ class PersonPipeline:
             from .gallery_ui import gcolor
             from .visualizer import person_color
 
+            lay = self.layout
             self.floorplan = FloorPlan(cfg.display.floorplan, list(self._camera_ids.values()),
-                                       color=gcolor if self.layout is not None else person_color)  # as in the video
+                                       color=gcolor if lay is not None else person_color,  # as in the video
+                                       size=(lay.w - lay.panel[0], lay.h - lay.panel[1]) if lay is not None else None)
+            self._ui_panel = True  # the plan takes the gallery panel's place (also without the service)
         if use_service:
             self._setup_service()
         self._running = False
@@ -205,7 +208,7 @@ class PersonPipeline:
                 self._ui_cond.notify()
         return result
 
-    # ---- gallery layout: both cameras (+ the shared gallery panel with the service) in one window ----
+    # ---- gallery layout: both cameras (+ the shared gallery panel or the floor plan) in one window ----
     @property
     def UI_WINDOW(self) -> str:
         return "shared gallery" if self._ui_panel else "per-camera gallery"
@@ -229,8 +232,6 @@ class PersonPipeline:
                 if len(latest) < len(self.cameras):
                     continue  # wait until every camera has a frame
                 self._draw_gallery_ui(latest)
-                if self.floorplan is not None:
-                    self.floorplan.show()
                 self._poll_keys()
         finally:
             if self._ui_writer is not None:
@@ -272,8 +273,6 @@ class PersonPipeline:
                     t = time.perf_counter()
                     self._draw_gallery_ui(view)
                     self._ui_draw_s += time.perf_counter() - t
-            if self.floorplan is not None:
-                self.floorplan.show()
             self._poll_keys()
             next_t = max(next_t + period, time.monotonic() - period)  # never try to catch up more than one frame
             time.sleep(max(next_t - time.monotonic(), 0.0))
@@ -298,7 +297,8 @@ class PersonPipeline:
         # fps = frames actually finished per second, latency = taking a frame -> its result ready (camera.py)
         perf = [f"fps {cam.fps:.1f}  latency {cam.latency_ms:.0f} ms" for cam in self.cameras]
         reuse = getattr(self, "_ui_canvas", None)
-        if self._ui_panel:
+        plan = self.floorplan.panel() if self.floorplan is not None else None
+        if self.service is not None:
             st = self.service.ui_state()
             gid_of = {(cid, tid): g for (cid, tid), g in st["gid"].items()}
             info = {"title": f"Shared gallery ({self.cfg.gallery.service_url})", "source": "pipeline",
@@ -306,10 +306,11 @@ class PersonPipeline:
                     "frame": first_frame, "perf": perf}
             canvas = render(frames, cam_ids, boxes, gid_of, st["mapping"], st["stats"], info, st["events"], self.tz,
                             ts, self.layout, self._panel_cache, st["sent"],  # panel redrawn only after a new batch
-                            box_type=self.cfg.display.box_type, out=reuse)
+                            box_type=self.cfg.display.box_type, out=reuse, plan=plan)
         else:
             canvas = render(frames, cam_ids, boxes, None, [], {}, {"frame": first_frame, "perf": perf}, [], self.tz, ts,
-                            self.layout, panel=False, box_type=self.cfg.display.box_type, out=reuse)
+                            self.layout, panel=plan is not None, box_type=self.cfg.display.box_type, out=reuse,
+                            plan=plan)
         # the display sinks copy the canvas, so it can be drawn into again next time; the recorder queues it
         self._ui_canvas = None if self.cfg.display.save_path else canvas
         if self.cfg.display.save_path:

@@ -136,8 +136,8 @@ class DisplayConfig:
     # desktop is stopped meanwhile and restarted after) | wayland = full-screen waylandsink on the weston desktop.
     # kmssink / wayland show the combined view (portrait / landscape layout) of two cameras; see display_sink.py
     sink: str = "opencv"
-    # floor-plan calibration file (configs/floorplan.yaml): open a second window with everybody's position on the 2D plan;
-    # empty = off. Needs gallery.mode shared and sink opencv; see floorplan.py
+    # floor-plan calibration file (configs/floorplan.yaml): everybody's position on the 2D plan, in place of
+    # the gallery table + assignments (layout cameras: in a window of its own); empty = off. Needs gallery.mode shared
     floorplan: str = ""
 
 
